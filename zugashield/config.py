@@ -66,6 +66,7 @@ class ShieldConfig:
     code_scanner_enabled: bool = True
     cot_auditor_enabled: bool = True
     mcp_guard_enabled: bool = True
+    action_guard_enabled: bool = True  # scope guard + consent gate for agent tool calls
 
     # ML-based prompt injection detection
     ml_detector_enabled: bool = True          # Master toggle (degrades gracefully)
@@ -182,6 +183,7 @@ class ShieldConfig:
             code_scanner_enabled=_env_bool("ZUGASHIELD_CODE_SCANNER_ENABLED", True),
             cot_auditor_enabled=_env_bool("ZUGASHIELD_COT_AUDITOR_ENABLED", True),
             mcp_guard_enabled=_env_bool("ZUGASHIELD_MCP_GUARD_ENABLED", True),
+            action_guard_enabled=_env_bool("ZUGASHIELD_ACTION_GUARD_ENABLED", True),
             ml_detector_enabled=_env_bool("ZUGASHIELD_ML_DETECTOR_ENABLED", True),
             ml_model_dir=os.getenv("ZUGASHIELD_ML_MODEL_DIR", "~/.zugashield/models"),
             ml_confidence_threshold=_env_float("ZUGASHIELD_ML_CONFIDENCE_THRESHOLD", 0.7),
@@ -252,6 +254,7 @@ class _ShieldConfigBuilder:
             "perimeter", "prompt_armor", "tool_guard", "memory_sentinel",
             "exfiltration_guard", "anomaly_detector", "wallet_fortress",
             "llm_judge", "code_scanner", "cot_auditor", "mcp_guard", "ml_detector",
+            "action_guard",
         ]
         for layer in all_layers:
             key = f"{layer}_enabled"
