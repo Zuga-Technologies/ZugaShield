@@ -389,8 +389,17 @@ async def ticket_new_routes(client: httpx.AsyncClient, unknown_open: list[dict])
                 json={"kind": "bug", "title": title, "body": body,
                       "reporter": "pentagon-perimeter", "product": "zugashield",
                       "priority": "high", "source": "agent",
-                      "source_ref": "pentagon:perimeter", **extra})
-            r.raise_for_status()
+                      "source_ref": "pentagon:perimeter",
+                      # hivemind's ticket standard (v1, 2026-12-08): an owner, a next move and a
+                      # checkable done-when, or /report answers 422. ALARM + the source_ref key
+                      # fold a later sweep into the open ticket as a note.
+                      "assignee": "justin", "next_move": "ALARM",
+                      "done_when": ("The next Pentagon perimeter sweep lists none of these routes "
+                                    "as an unknown open route (each is closed, or in "
+                                    "perimeter_allowlist.json with a why)."),
+                      **extra})
+            if r.status_code >= 400:  # show hivemind's reason on the tile, not just the status
+                raise RuntimeError(f"hivemind /report {r.status_code}: {r.text[:300]}")
             tid = r.json().get("id")
             for row in new:
                 state[f"{row['host']} {row['path']}"] = {"ticket": tid, "at": _now_iso()}

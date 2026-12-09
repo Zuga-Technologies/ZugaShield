@@ -176,6 +176,11 @@ def test_collect_files_one_ticket_for_new_open_routes_then_dedupes(wired):
     assert len(wired) == 1
     assert "justin" in wired[0]["body"].lower()
     assert "/api/budget/status" in wired[0]["body"]
+    # hivemind's ticket standard (v1, 2026-12-08): owner, next move, done-when; ALARM + the
+    # pentagon:perimeter key folds a later sweep into this ticket instead of a new one each week.
+    assert wired[0]["assignee"] == "justin" and wired[0]["next_move"] == "ALARM"
+    assert wired[0]["source_ref"] == "pentagon:perimeter"
+    assert "perimeter sweep" in wired[0]["done_when"]
     assert any(e.kind == "perimeter_open" and e.severity == "high"
                for e in first.events)
 
