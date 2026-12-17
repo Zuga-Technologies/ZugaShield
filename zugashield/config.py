@@ -54,6 +54,11 @@ class ShieldConfig:
     # Fail-closed mode (Fix #1): if a layer throws, BLOCK instead of ALLOW
     fail_closed: bool = True
 
+    # Strict layers (hm-#1058): if an enabled optional layer is not installed
+    # or fails to initialize, refuse to start instead of degrading gracefully.
+    # Off by default; degraded layers are always reported in get_version_state().
+    strict_layers: bool = False
+
     # Layer toggles
     perimeter_enabled: bool = True
     prompt_armor_enabled: bool = True
@@ -172,6 +177,7 @@ class ShieldConfig:
             log_level=os.getenv("ZUGASHIELD_LOG_LEVEL", "INFO"),
             strict_mode=_env_bool("ZUGASHIELD_STRICT_MODE", False),
             fail_closed=_env_bool("ZUGASHIELD_FAIL_CLOSED", True),
+            strict_layers=_env_bool("ZUGASHIELD_STRICT_LAYERS", False),
             perimeter_enabled=_env_bool("ZUGASHIELD_PERIMETER_ENABLED", True),
             prompt_armor_enabled=_env_bool("ZUGASHIELD_PROMPT_ARMOR_ENABLED", True),
             tool_guard_enabled=_env_bool("ZUGASHIELD_TOOL_GUARD_ENABLED", True),
@@ -247,6 +253,10 @@ class _ShieldConfigBuilder:
 
     def strict_mode(self, value: bool = True) -> _ShieldConfigBuilder:
         self._kwargs["strict_mode"] = value
+        return self
+
+    def strict_layers(self, value: bool = True) -> _ShieldConfigBuilder:
+        self._kwargs["strict_layers"] = value
         return self
 
     def enable_layers(self, *layers: str) -> _ShieldConfigBuilder:

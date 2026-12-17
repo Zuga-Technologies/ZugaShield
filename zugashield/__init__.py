@@ -136,6 +136,8 @@ class ZugaShield:
         self._threat_hooks: List[Tuple[str, Callable[..., Any]]] = []
         self._block_hooks: List[Callable[..., Any]] = []
         self._layers: Dict[str, Any] = {}
+        # Optional layers that are enabled in config but did not load (hm-#1058)
+        self._degraded: List[str] = []
         self._updater: Optional[SignatureUpdater] = None
         self._init_layers()
         self._init_feed()
@@ -180,11 +182,27 @@ class ZugaShield:
             ("mcp_guard", cfg.mcp_guard_enabled, _HAS_MCP_GUARD, lambda: MCPGuardLayer(cfg)),
         ]
         for name, enabled, available, factory in _optional:
-            if enabled and available:
-                try:
-                    self._layers[name] = factory()
-                except Exception as e:
-                    logger.warning("[ZugaShield] %s init failed (degrading gracefully): %s", name, e)
+            if not enabled:
+                continue
+            if not available:
+                # Enabled in config but its dependencies are not installed.
+                # Before hm-#1058 this was skipped with no log at all.
+                self._degraded.append(name)
+                logger.warning(
+                    "[ZugaShield] %s is enabled but not installed (degrading gracefully)", name
+                )
+                continue
+            try:
+                self._layers[name] = factory()
+            except Exception as e:
+                self._degraded.append(name)
+                logger.warning("[ZugaShield] %s init failed (degrading gracefully): %s", name, e)
+
+        if self._degraded and cfg.strict_layers:
+            raise RuntimeError(
+                "[ZugaShield] strict_layers is on and these enabled layers did not load: "
+                + ", ".join(self._degraded)
+            )
 
     def _init_feed(self) -> None:
         """Start the signature auto-updater daemon if feed is enabled."""
@@ -671,14 +689,21 @@ class ZugaShield:
         return data
 
     def get_version_state(self) -> Dict[str, Any]:
-        """Version, config summary, and which layers are active."""
+        """Version, config summary, and which layers are active or degraded.
+
+        ``degraded_layers`` lists enabled optional layers that are not
+        installed or failed to initialize; ``ready`` is False when any are.
+        """
         return {
             "version": self.version,
             "enabled": self.enabled,
             "enabled_layers": list(self._layers.keys()),
+            "degraded_layers": list(self._degraded),
+            "ready": not self._degraded,
             "config": {
                 "strict_mode": self._config.strict_mode,
                 "fail_closed": self._config.fail_closed,
+                "strict_layers": self._config.strict_layers,
             },
         }
 
