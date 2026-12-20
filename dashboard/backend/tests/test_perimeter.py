@@ -121,6 +121,36 @@ def test_allowlisted_open_route_is_not_unknown():
     assert summary["allowed_open"][0]["why"]
 
 
+X402_PATHS = ["/.well-known/402index-verify.txt", "/.well-known/x402-services.json",
+              "/.well-known/x402.json", "/api/x402/agent-info", "/api/x402/agent/health",
+              "/api/x402/agent/services", "/api/x402/badge.svg", "/api/x402/ci-guide",
+              "/api/x402/manifest", "/api/x402/services"]
+
+
+@pytest.mark.parametrize("status", [200, 502])
+def test_x402_shop_pages_are_allowlisted_even_while_the_mac_boots(status):
+    """The 10 public x402 discovery pages are open on purpose (ticket 1123). The Mac reboots
+    Sundays 05:15 and the sweep runs at startup, so they must stay quiet at 200 AND at 502."""
+    def handler(req):
+        if "canary" in req.url.path:
+            return httpx.Response(404)
+        return httpx.Response(status, text="x")
+    probes = asyncio.run(perimeter.sweep(["brain.zugabot.ai"], X402_PATHS,
+                                         transport=httpx.MockTransport(handler)))
+    summary = perimeter.summarize(probes, perimeter.load_allowlist())
+    assert summary["unknown_open"] == [] and summary["unknown_suspect"] == []
+    assert {r["path"] for r in summary["allowed_open"]} == set(X402_PATHS)
+
+
+def test_a_new_route_next_to_the_x402_pages_is_still_flagged():
+    ok = httpx.MockTransport(lambda req: httpx.Response(404) if "canary" in req.url.path
+                             else httpx.Response(200, text="x"))
+    probes = asyncio.run(perimeter.sweep(["brain.zugabot.ai"], ["/api/x402/new-thing"],
+                                         transport=ok))
+    summary = perimeter.summarize(probes, perimeter.load_allowlist())
+    assert [r["path"] for r in summary["unknown_open"]] == ["/api/x402/new-thing"]
+
+
 def test_allowlist_entry_for_one_host_does_not_cover_another():
     allow = [{"host": "pentagon.zugabot.ai", "path": "/health/live", "why": "probe"}]
     assert perimeter.allowed_by("pentagon.zugabot.ai", "/health/live", allow)
