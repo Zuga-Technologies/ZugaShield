@@ -208,6 +208,11 @@ async def route_pool(client: httpx.AsyncClient, hosts: dict[str, int]) -> tuple[
             paths = (cache.get(name) or {}).get("paths", [])
             if paths:
                 src["cached_from"] = cache[name]["at"]
+            # A 4xx or a non-JSON page means the service publishes no list, unless
+            # it published one before. Anything else: we could not ask.
+            no_list = isinstance(e, ValueError) or (
+                isinstance(e, httpx.HTTPStatusError) and e.response.status_code < 500)
+            src["missed"] = bool(paths) or not no_list
         src["routes"] = len(paths)
         pool.update(paths)
         sources.append(src)
@@ -425,7 +430,7 @@ def _events(summary: dict) -> list[Event]:
             digest = hashlib.sha1("\n".join(sorted(paths)).encode()).hexdigest()
             events.append(Event(
                 kind=kind, severity=severity, source="perimeter",
-                line=f"{len(paths)} unknown route(s) on {host} {what} (full list: perimeter tile)",
+                line=f"{len(paths)} unknown route(s) on {host} {what} (full list: hivemind ticket)",
                 dedupe_key=f"{kind}:{host}:{digest}"))
     return events
 

@@ -20,11 +20,18 @@ PROVENANCE = "live"
 INTERVAL = 120
 
 
+class RailUnreachable(RuntimeError):
+    """The rail did not answer. Shown as DOWN; any other failed check is UNKNOWN."""
+
+
 async def collect() -> CollectResult:
     base = settings.agentpool_base_url.rstrip("/")
-    async with httpx.AsyncClient(timeout=15) as client:
-        stats = (await client.get(f"{base}/shield/stats")).raise_for_status().json()
-        trust = (await client.get(f"{base}/trust")).raise_for_status().json()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            stats = (await client.get(f"{base}/shield/stats")).raise_for_status().json()
+            trust = (await client.get(f"{base}/trust")).raise_for_status().json()
+    except httpx.HTTPError as e:
+        raise RailUnreachable(f"{type(e).__name__}: {e}") from e
 
     scanned = int(stats.get("scanned_and_stored", 0))
     blocked = int(stats.get("blocked", 0))

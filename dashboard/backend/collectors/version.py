@@ -14,6 +14,7 @@ Tags come from GitHub (git ls-remote), not the local checkout: the Mac Mini's
 checkout only fetches when the Pentagon is redeployed, so its tags go stale.
 """
 
+import logging
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ import httpx
 from collectors.base import CollectResult, Event
 from collectors.perimeter import _hivemind_auth, _load_json, _save_json
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 COLLECTOR = "version"
 PROVENANCE = "live"
@@ -68,15 +71,13 @@ def _latest_tag() -> str | None:
 
 
 async def _pypi_version() -> str | None:
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            r = await client.get("https://pypi.org/pypi/zugashield/json")
-            if r.status_code == 404:
-                return None
-            r.raise_for_status()
-            return r.json().get("info", {}).get("version")
-    except Exception:
-        return None
+    """Latest release on PyPI, None if never published. Raises if it cannot tell."""
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get("https://pypi.org/pypi/zugashield/json")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()["info"]["version"]
 
 
 def _remote_latest_tag() -> str | None:
@@ -164,22 +165,37 @@ async def _unpublished_tag_event(tag: str, pypi: str) -> tuple[Event, dict]:
 async def collect() -> CollectResult:
     pkg = _pkg_version()
     catalog = _catalog_version()
-    tag = _remote_latest_tag() or _latest_tag()
-    pypi = await _pypi_version()
+    remote_tag = _remote_latest_tag()
+    tag = remote_tag or _latest_tag()
+    pypi, pypi_checked = None, True
+    try:
+        pypi = await _pypi_version()
+    except Exception as e:
+        logger.warning("PyPI check failed: %s: %s", type(e).__name__, e)
+        pypi_checked = False
+    unpublished = pypi_checked and pypi is None
 
     # The catalog versions the signatures; the package versions everything. A
     # code-only release (1.2.3) leaves the catalog behind on purpose. Only a
     # catalog AHEAD of the package is drift: signatures nobody has shipped.
     catalog_ahead = bool(pkg and catalog and _vkey(catalog) > _vkey(pkg))
-    versions = {v for v in (pkg, pypi) if v}
-    coherent = len(versions) <= 1 and tag is not None and not catalog_ahead
+    drifted = (catalog_ahead or tag is None or unpublished
+               or bool(pkg and pypi and pkg != pypi))
+    # A check that did not happen is never agreement: coherent is then None.
+    unchecked = [name for name, missed in (
+        ("the package version", pkg is None),
+        ("PyPI", not pypi_checked),
+        ("GitHub tags", remote_tag is None),
+    ) if missed]
+    coherent = False if drifted else (None if unchecked else True)
 
     payload = {
         "package": pkg,
         "catalog": catalog,
-        "pypi": pypi or "unpublished",
+        "pypi": pypi or ("unpublished" if pypi_checked else "could not check"),
         "latest_tag": tag or "none",
         "coherent": coherent,
+        "unchecked": unchecked,
     }
 
     events: list[Event] = []
@@ -188,9 +204,9 @@ async def collect() -> CollectResult:
         reasons.append(f"catalog {catalog} is ahead of package {pkg}")
     if tag is None:
         reasons.append("no git tags — PyPI release workflow never triggers")
-    if pypi is None:
+    if unpublished:
         reasons.append("not published to PyPI")
-    elif pkg and _vkey(pkg) > _vkey(pypi) and not (tag and _vkey(tag) >= _vkey(pkg)):
+    elif pkg and pypi and _vkey(pkg) > _vkey(pypi) and not (tag and _vkey(tag) >= _vkey(pkg)):
         reasons.append(f"package {pkg} is ahead of PyPI {pypi} and not tagged yet")
     if reasons:
         events.append(Event(

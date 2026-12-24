@@ -52,15 +52,21 @@ def ledger_path() -> Path:
     return settings.db_path.parent / "redteam_ledger.json"
 
 
+class LedgerDamaged(RuntimeError):
+    """The ledger file is there but cannot be read. It must never be overwritten."""
+
+
 def _load() -> list[dict]:
     p = ledger_path()
     if not p.exists():
         return []
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    except (OSError, ValueError) as e:
+        raise LedgerDamaged(f"{p}: {type(e).__name__}: {e}") from e
+    if not isinstance(data, list):
+        raise LedgerDamaged(f"{p}: not a JSON list")
+    return data
 
 
 def _norm(target: str) -> str:

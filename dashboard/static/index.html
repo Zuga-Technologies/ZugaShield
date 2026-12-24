@@ -100,6 +100,11 @@
   .tile .tnote{font-size:9px; color:var(--txt-dim); margin-top:5px; line-height:1.4}
   .tile.stat-ok .tval{color:var(--g)}
 
+  /* Could not check: never the healthy colour. Declared before .alert so an
+     alerting unknown still reads red. */
+  .tile.state-unknown{border-style:dashed; border-color:var(--warn)}
+  .tile.state-unknown .tval{color:var(--warn); font-size:14px}
+
   .tile.alert{border-color:var(--alert); box-shadow:0 0 10px rgba(255,68,51,.22), inset 0 0 14px rgba(255,68,51,.05)}
   .tile.alert .tval{color:var(--alert)}
 
@@ -325,6 +330,7 @@ function renderTiles(tiles, sourcesByCollector){
     if(t.alert && state !== 'no_data') classes.push('alert');
     if(state === 'no_data') classes.push('state-no_data');
     else if(state === 'stale') classes.push('state-stale');
+    else if(state === 'unknown') classes.push('state-unknown');
     else if(state === 'ok') classes.push('stat-ok');
 
     let note = '';
@@ -332,10 +338,12 @@ function renderTiles(tiles, sourcesByCollector){
       note = t.recording_since
         ? 'recording since ' + fmtIso(t.recording_since)
         : 'no data yet';
+    } else if(state === 'unknown'){
+      note = 'could not check';
     } else if(state === 'stale'){
       const collector = TILE_TO_SOURCE[key];
       const src = collector ? sourcesByCollector[collector] : null;
-      const age = src ? ageStr(src.last_run) : null;
+      const age = src ? ageStr(src.last_ok) : null;
       note = 'stale' + (age ? ' &middot; last ok ' + age + ' ago' : '');
     }
 
