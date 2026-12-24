@@ -17,13 +17,13 @@ def test_catalog_counts_real_signatures(fresh_db):
         assert any(e.kind == "catalog_integrity" for e in result.events)
 
 
-def test_version_drift_emits_event(fresh_db):
+def test_version_drift_emits_event(fresh_db, monkeypatch):
+    _pin_versions(monkeypatch, "1.2.0", "1.2.0", None, "1.2.0")   # no tag anywhere
     result = asyncio.run(version.collect())
     p = result.payload
     assert "package" in p and "catalog" in p
-    # Repo currently has no tags + package/catalog differ -> not coherent.
-    if not p["coherent"]:
-        assert any(e.kind == "version_drift" for e in result.events)
+    assert p["coherent"] is False
+    assert any(e.kind == "version_drift" for e in result.events)
 
 
 def _pin_versions(monkeypatch, pkg, catalog, tag, pypi):
@@ -33,6 +33,8 @@ def _pin_versions(monkeypatch, pkg, catalog, tag, pypi):
     monkeypatch.setattr(version, "_latest_tag", lambda: tag)
 
     async def fake_pypi():
+        if isinstance(pypi, Exception):
+            raise pypi
         return pypi
     monkeypatch.setattr(version, "_pypi_version", fake_pypi)
 
@@ -96,7 +98,7 @@ def test_pypi_unreachable_does_not_reset_the_grace_clock(fresh_db, monkeypatch):
     asyncio.run(version.collect())
     _age_state("v1.2.2", hours=2)
 
-    _pin_versions(monkeypatch, "1.2.2", "1.2.2", "v1.2.2", None)   # PyPI fetch failed
+    _pin_versions(monkeypatch, "1.2.2", "1.2.2", "v1.2.2", OSError("PyPI fetch failed"))
     asyncio.run(version.collect())
 
     _pin_versions(monkeypatch, "1.2.2", "1.2.2", "v1.2.2", "1.2.1")

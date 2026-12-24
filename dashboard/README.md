@@ -7,8 +7,11 @@ serves a single live dashboard page. Owner: **Justin** (security lead).
 ## What it shows
 
 Every tile declares its **provenance** (LIVE auto-pulled · COMPUTED derived ·
-MANUAL human-entered) and its **state** (ok · stale · no_data). An empty metric
-reports "no data yet — recording since <date>", never a fake green zero.
+MANUAL human-entered) and its **state** (ok · stale · no_data · unknown). An
+empty metric reports "no data yet — recording since <date>", never a fake green
+zero. `unknown` means a check ran and could not tell; it holds the posture off
+green. The page is public: it shows counts and fixed reasons only. Open addresses
+and raw errors stay in the server's database and log.
 
 | Signal | Provenance | Source |
 |---|---|---|

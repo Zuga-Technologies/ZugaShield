@@ -44,13 +44,13 @@ async def manifest():
 async def summary():
     try:
         return _build()
-    except Exception as e:
+    except Exception:
         logger.exception("[domain] summary build failed")
         return {
             "studio_id": STUDIO_ID,
             "as_of": _now_iso(),
             "state": "degraded",
-            "state_reason": f"internal error building summary: {type(e).__name__}: {e}",
+            "state_reason": "internal error building summary (details in the server log)",
             "kpis": [],
             "activity": [],
         }

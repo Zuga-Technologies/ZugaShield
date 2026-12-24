@@ -146,7 +146,7 @@ def last_run(collector: str) -> sqlite3.Row | None:
     conn = get_conn()
     return conn.execute(
         "SELECT ran_at, ok, error, failure_reason FROM collector_runs "
-        "WHERE collector = ? ORDER BY ran_at DESC LIMIT 1",
+        "WHERE collector = ? ORDER BY ran_at DESC, id DESC LIMIT 1",
         (collector,),
     ).fetchone()
 

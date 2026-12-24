@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import db
 from collectors import REGISTRY
 from config import settings
+from failure_reason import CATEGORIES
 
 
 def _now_iso() -> str:
@@ -56,6 +57,18 @@ def _collector_state(cid: str) -> tuple[str, dict | None, str | None]:
     return "ok", snap, since
 
 
+def _failed_run(cid: str):
+    """The newest run of this collector if it failed, else None. None also covers
+    "never ran", which the tiles report as no_data."""
+    last = db.last_run(cid)
+    return last if last is not None and not last["ok"] else None
+
+
+def _never(cid: str) -> str:
+    """State of a tile without a snapshot: nothing ran yet, or the newest try failed."""
+    return "unknown" if _failed_run(cid) else "no_data"
+
+
 def _tile(value, label, provenance, state, detail, alert=False, recording_since=None):
     t = {
         "value": value,
@@ -70,13 +83,77 @@ def _tile(value, label, provenance, state, detail, alert=False, recording_since=
     return t
 
 
+def _perimeter_tile(psnap: dict, pstate: str) -> dict:
+    """PUBLIC tile: counts only. Which hosts and paths are open, and any raw
+    error, stay in the local database and the hivemind ticket."""
+    unknown = psnap.get("unknown_open", [])
+    suspect = psnap.get("unknown_suspect", [])
+    tk = psnap.get("ticketing", {})
+    hosts = psnap.get("hosts", {})
+    total = sum(h.get("probes", 0) for h in hosts.values())
+    checked = total - sum(h.get("unreachable", 0) for h in hosts.values())
+    missed = sum(1 for s in psnap.get("route_sources", []) if s.get("missed"))
+    partial = checked < total or missed > 0
+
+    detail = (
+        f"Swept {len(hosts)} public hostname(s) x "
+        f"{psnap.get('paths_probed', 0)} GET routes with no credentials at "
+        f"{psnap.get('swept_at')}. {len(psnap.get('allowed_open', []))} open by "
+        f"design (perimeter_allowlist.json), {len(unknown)} unknown open, "
+        f"{len(suspect)} answering 5xx.")
+    if partial:
+        detail = (
+            f"INCOMPLETE sweep at {psnap.get('swept_at')}: {checked} of {total} "
+            f"requests checked, {missed} route list(s) not read. "
+            f"{len(psnap.get('allowed_open', []))} open by design seen.")
+        if unknown or suspect:
+            detail += f" {len(unknown)} unknown open, {len(suspect)} answering 5xx."
+    if psnap.get("unswept"):
+        detail += f" {len(psnap['unswept'])} published hostname(s) cannot be probed."
+    if unknown or suspect:
+        detail += " The addresses are kept on the server, not shown here."
+        if tk.get("tickets"):
+            detail += f" Tickets: {', '.join(f'#{t}' for t in tk['tickets'])}."
+        else:
+            detail += " No ticket filed (details in the server log)."
+
+    value, state = f"{len(unknown)} unknown open", pstate
+    if partial and unknown:
+        value += f" ({checked} of {total} checked)"
+    elif partial:
+        value = (f"unknown: {checked} of {total} checked" if checked < total
+                 else "unknown: route list incomplete")
+        state = "unknown"
+    return _tile(value, "public perimeter", "live", state, detail,
+                 alert=bool(unknown or suspect))
+
+
 def build() -> dict:
     tiles: dict[str, dict] = {}
     walls: list[dict] = []
 
     # --- rail (LIVE) ---
     rstate, rsnap, rsince = _collector_state("agentpool_rail")
-    if rsnap:
+    rfail = _failed_run("agentpool_rail")
+    rail_unreachable = bool(rfail) and (rfail["error"] or "").startswith("RailUnreachable:")
+    rfresh = bool(rfail) and (_age_seconds(rfail["ran_at"]) or 0) <= _stale_threshold("agentpool_rail")
+    if rfail:
+        if rail_unreachable:
+            tiles["rail_status"] = _tile(
+                "DOWN", "shield rail", "live", "ok" if rfresh else "stale",
+                "The last check could not reach AgentPool's write-time guard. Fix: "
+                "check the AgentPool Railway service.",
+                alert=True)
+        else:
+            tiles["rail_status"] = _tile(
+                "unknown", "shield rail", "live", "unknown",
+                "The last rail check failed, so its state is unknown (details in "
+                "the server log).")
+        if rsnap:
+            tiles["rail_blocks"] = _tile(
+                str(rsnap.get("blocked", 0)), "blocks (lifetime)", "live", "stale",
+                "Count from the last check that reached the rail.")
+    elif rsnap:
         rail_up = rsnap.get("up")
         # State reflects real freshness (ok/stale/no_data). Only a FRESH DOWN
         # reading is an alert — a stale reading dims + notes its age instead of
@@ -101,7 +178,7 @@ def build() -> dict:
         )
     else:
         tiles["rail_status"] = _tile("—", "shield rail", "live", "no_data",
-                                     "AgentPool rail not reachable yet.",
+                                     "AgentPool rail not checked yet.",
                                      recording_since=rsince)
 
     # --- catalog (LIVE) ---
@@ -129,7 +206,7 @@ def build() -> dict:
             f"{sev.get('low',0)} low.",
         )
     else:
-        tiles["signatures"] = _tile("—", "signatures", "live", "no_data",
+        tiles["signatures"] = _tile("—", "signatures", "live", _never("catalog"),
                                     "Signature catalog not read yet.",
                                     recording_since=csince)
 
@@ -143,21 +220,26 @@ def build() -> dict:
                    f"{unpub['pypi']}: the PyPI publish failed. Check the Release "
                    f"workflow run; `invalid-publisher` means a PyPI owner must re-add "
                    f"the Trusted Publisher.{ticket}")
+        elif vsnap.get("coherent") is None:
+            fix = (f"Could not check {', '.join(vsnap.get('unchecked', []))}, so it "
+                   "is not known whether the versions agree.")
         elif vsnap.get("coherent"):
             fix = "All agree: a catalog behind the package is a code-only release."
         else:
             fix = ("Fix: bump _version.py to the catalog version and cut a git tag "
                    "(arms the PyPI release). Release decision — Justin/Buga.")
+        unsure = vsnap.get("coherent") is None
         tiles["version"] = _tile(
+            "unknown" if unsure else
             f"pkg {vsnap.get('package')} / cat {vsnap.get('catalog')}",
             "version coherence",
-            "live", vstate,
+            "live", "unknown" if unsure else vstate,
             f"Package {vsnap.get('package')}, catalog {vsnap.get('catalog')}, "
             f"PyPI {vsnap.get('pypi')}, latest tag {vsnap.get('latest_tag')}. " + fix,
-            alert=not vsnap.get("coherent"),
+            alert=vsnap.get("coherent") is False,
         )
     else:
-        tiles["version"] = _tile("—", "version coherence", "live", "no_data",
+        tiles["version"] = _tile("—", "version coherence", "live", _never("version"),
                                  "Version files not read yet.",
                                  recording_since=vsince)
 
@@ -210,13 +292,19 @@ def build() -> dict:
             alert=bool(age and age > 30),
         )
     else:
-        tiles["open_vulns"] = _tile("—", "open issues", "computed", "no_data",
+        tiles["open_vulns"] = _tile("—", "open issues", "computed", _never("github_issues"),
                                     "GitHub issues not fetched yet.",
                                     recording_since=isince)
 
     # --- red team (MANUAL, empty until Justin runs one) ---
     tstate, tsnap, tsince = _collector_state("redteam_ledger")
-    if tsnap and tsnap.get("runs", 0) > 0:
+    if _failed_run("redteam_ledger"):
+        tsnap = {"unreadable": True}
+        tiles["red_team"] = _tile(
+            "unknown", "last red-team", "manual", "unknown",
+            "The red-team ledger could not be read. The file is left as it is; "
+            "repair it on the server (details in the server log).")
+    elif tsnap and tsnap.get("runs", 0) > 0:
         nxt = (tsnap.get("next_due") or {}).get("id", "?")
         tiles["red_team"] = _tile(
             f"{tsnap.get('days_since_last')}d ago",
@@ -237,42 +325,33 @@ def build() -> dict:
 
     # --- public perimeter (LIVE) ---
     pstate, psnap, psince = _collector_state("perimeter")
-    if psnap:
-        unknown = psnap.get("unknown_open", [])
-        suspect = psnap.get("unknown_suspect", [])
-        tk = psnap.get("ticketing", {})
-        detail = (
-            f"Swept {len(psnap.get('hosts', {}))} public hostname(s) x "
-            f"{psnap.get('paths_probed', 0)} GET routes with no credentials at "
-            f"{psnap.get('swept_at')}. {len(psnap.get('allowed_open', []))} open by "
-            f"design (perimeter_allowlist.json), {len(unknown)} unknown open, "
-            f"{len(suspect)} answering 5xx.")
-        if unknown or suspect:
-            detail += (" Unknown: " + ", ".join(
-                f"{r['host']}{r['path']} ({r['status']})" for r in unknown + suspect) +
-                ". Fix: put auth on it or take the hostname off the tunnel; if it is "
-                "public on purpose, add it to perimeter_allowlist.json with a why.")
-            detail += (f" Tickets: {', '.join(f'#{t}' for t in tk.get('tickets', []))}."
-                       if tk.get("tickets") else
-                       " No ticket filed: " + (tk.get("error") or
-                                               "no hivemind key in dashboard/backend/.env") + ".")
-        tiles["perimeter"] = _tile(
-            f"{len(unknown)} unknown open", "public perimeter", "live", pstate,
-            detail, alert=bool(unknown or suspect))
+    if _failed_run("perimeter"):
+        # The last good sweep is history, not a reading of what is open now.
+        known = len(psnap.get("unknown_open", [])) if psnap else 0
+        detail = "The last sweep failed, so what is open right now is unknown."
+        if psnap:
+            detail += f" Last good sweep: {psnap.get('swept_at')}."
+        if known:
+            detail += f" It found {known} unknown open."
+        tiles["perimeter"] = _tile("unknown", "public perimeter", "live", "unknown",
+                                   detail, alert=bool(known))
+    elif psnap:
+        tiles["perimeter"] = _perimeter_tile(psnap, pstate)
     else:
         tiles["perimeter"] = _tile("—", "public perimeter", "live", "no_data",
                                    "Perimeter sweep hasn't run yet.",
                                    recording_since=psince)
 
     # --- five walls (0-100; None = not scored yet, rendered grey not zero) ---
-    walls = _build_walls(rsnap, csnap, bsnap, isnap, tsnap)
+    walls = _build_walls(rsnap, csnap, bsnap, isnap if istate == "ok" else None, tsnap)
 
     # --- posture verdict (only from tiles that have data) ---
     # A fresh rail-DOWN or any open CRITICAL issue is hard-red; other alerts amber.
     crit_open = 0
     if isnap:
         crit_open = isnap.get("by_severity", {}).get("critical", 0)
-    rail_down = bool(rsnap and rstate == "ok" and not rsnap.get("up"))
+    rail_down = (rail_unreachable and rfresh) or bool(
+        not rfail and rsnap and rstate == "ok" and not rsnap.get("up"))
     red_reasons = []
     if rail_down:
         red_reasons.append("shield rail is DOWN")
@@ -289,7 +368,7 @@ def build() -> dict:
         "posture": posture,
         "tiles": tiles,
         "walls": walls,
-        "feed": db.recent_events(15),
+        "feed": _public_feed(db.recent_events(15)),
         "sources": _sources(),
     }
 
@@ -320,13 +399,15 @@ def _build_walls(rsnap, csnap, bsnap, isnap, tsnap) -> list[dict]:
         walls.append(_wall("Vuln Response", max(0, 100 - ch * 20),
                            f"{ch} open critical/high issues"))
     else:
-        walls.append(_wall("Vuln Response", None, "issues not fetched"))
+        walls.append(_wall("Vuln Response", None, "no recent issue count"))
     # Red-Team Coverage — fraction of expected targets with any run.
     if tsnap and tsnap.get("runs", 0) > 0:
         walls.append(_wall("Red-Team Coverage", tsnap.get("coverage_pct", 0),
                            "share of fleet targets with a logged campaign"))
     else:
-        walls.append(_wall("Red-Team Coverage", None, "no campaigns yet"))
+        walls.append(_wall("Red-Team Coverage", None,
+                           "ledger could not be read" if tsnap and tsnap.get("unreadable")
+                           else "no campaigns yet"))
     # Dependency Hygiene — ZugaShield ships zero runtime deps by design. Verify
     # it live against pyproject.toml rather than asserting a permanent 100.
     ndeps = _runtime_dep_count()
@@ -366,14 +447,38 @@ def _posture(tiles: dict, red_reasons: list[str]) -> dict:
         return {"level": "red", "reason": "; ".join(red_reasons)}
     alerts = [k for k, t in tiles.items()
               if t.get("alert") and t.get("state") != "no_data"]
+    unsure = [k for k, t in tiles.items()
+              if t.get("state") in ("unknown", "stale") and k not in alerts]
+    reasons = []
     if alerts:
-        return {"level": "amber",
-                "reason": f"{len(alerts)} tile(s) need attention: {', '.join(alerts)}"}
+        reasons.append(f"{len(alerts)} tile(s) need attention: {', '.join(alerts)}")
+    if unsure:
+        reasons.append(f"{len(unsure)} tile(s) out of date or not checked: {', '.join(unsure)}")
+    if reasons:
+        return {"level": "amber", "reason": "; ".join(reasons)}
     # No alerts, but is anything actually reporting? If everything is no_data, say so.
     live = [t for t in tiles.values() if t.get("state") != "no_data"]
     if not live:
         return {"level": "amber", "reason": "no live data yet — collectors warming up"}
     return {"level": "green", "reason": "no active alerts across reporting tiles"}
+
+
+def _public_feed(rows: list[dict]) -> list[dict]:
+    """Stored perimeter lines name hosts. Publicly they carry only the count."""
+    for row in rows:
+        if row["source"] == "perimeter":
+            count = row["line"].split(" ", 1)[0]
+            row["line"] = ((f"{count} " if count.isdigit() else "") +
+                           "unknown route(s) answered with no credentials")
+    return rows
+
+
+def _public_category(slug: str | None) -> str | None:
+    """Only the ruled category of a failure_reason; the detail is raw error text."""
+    if not slug:
+        return None
+    category = slug.split(":", 1)[0]
+    return category if category in CATEGORIES else "unknown"
 
 
 def _sources() -> list[dict]:
@@ -385,7 +490,9 @@ def _sources() -> list[dict]:
             "provenance": getattr(mod, "PROVENANCE", "?"),
             "last_run": last["ran_at"] if last else None,
             "ok": bool(last["ok"]) if last else None,
-            "error": last["error"] if last else None,
-            "failure_reason": last["failure_reason"] if last else None,
+            "last_ok": db.last_ok_run(cid),
+            "error": ("check failed (details in the server log)"
+                      if last and not last["ok"] else None),
+            "failure_reason": _public_category(last["failure_reason"]) if last else None,
         })
     return out

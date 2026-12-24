@@ -31,6 +31,14 @@ def _require_write_key(provided: str | None) -> None:
         raise HTTPException(status_code=401, detail="invalid or missing X-Pentagon-Key")
 
 
+def _ledger_unreadable(e: Exception) -> HTTPException:
+    """The path and parse error go to the log; the caller gets a fixed reason."""
+    logger.error("red-team ledger unreadable, left untouched: %s", e)
+    return HTTPException(
+        status_code=503,
+        detail="red-team ledger could not be read; the file was left untouched")
+
+
 @router.get("/metrics")
 async def get_metrics():
     return metrics.build()
@@ -40,7 +48,10 @@ async def get_metrics():
 async def redteam_coverage():
     """Per-target red-team coverage + the next target due. Drives /red-team."""
     from collectors import redteam_ledger
-    rows = redteam_ledger._load()
+    try:
+        rows = redteam_ledger._load()
+    except redteam_ledger.LedgerDamaged as e:
+        raise _ledger_unreadable(e)
     targets, next_due = redteam_ledger._target_status(rows)
     covered = sum(1 for t in targets if t["covered"])
     return {
@@ -64,10 +75,13 @@ class RedTeamRun(BaseModel):
 @router.post("/redteam-run")
 async def log_redteam_run(run: RedTeamRun, x_pentagon_key: str | None = Header(default=None)):
     _require_write_key(x_pentagon_key)
-    row = redteam_ledger.append_run(
-        target=run.target, attempts=run.attempts, bypasses=run.bypasses,
-        by=run.by, note=run.note,
-    )
+    try:
+        row = redteam_ledger.append_run(
+            target=run.target, attempts=run.attempts, bypasses=run.bypasses,
+            by=run.by, note=run.note,
+        )
+    except redteam_ledger.LedgerDamaged as e:
+        raise _ledger_unreadable(e)
     # Also drop an immediate feed event so it shows without waiting for the poll.
     sev = "high" if run.bypasses else "info"
     db.add_event(
