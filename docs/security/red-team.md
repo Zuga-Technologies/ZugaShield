@@ -22,13 +22,13 @@ pytest tests/redteam/test_memory.py -v
 pytest tests/redteam/test_ml_injection.py -v
 
 # Coverage tests (deepset, Gandalf datasets)
-pytest tests/coverage/ -v
+pytest tests/coverage/ -v   # downloads two datasets, needs pip install datasets
 
 # Performance benchmarks
 pytest tests/benchmarks/ -v
 ```
 
-All red team tests are fully offline — no LLM, no network, no database required.
+Apart from the coverage tests, everything is fully offline — no LLM, no network, no database required.
 
 ## Attack Categories Covered
 
@@ -148,7 +148,7 @@ This tests multiple training configurations against the deepset and Gandalf data
 - False positive rate
 - Cross-validation F1
 
-Target thresholds for the default configuration:
+Target thresholds for the default configuration, on the train parts (not detection rates, see [Benchmark Results](../architecture/ml-detection.md#benchmark-results)):
 
 | Metric | Target |
 |--------|--------|

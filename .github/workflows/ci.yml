@@ -44,7 +44,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: pip install -e ".[dev,all]"
+        # langchain and llamaindex so the add-on tests run through the real frameworks
+        run: pip install -e ".[dev,all,langchain,llamaindex]"
       - name: Run tests
         run: pytest tests/ -v --tb=short
       - name: Verify import

@@ -22,12 +22,12 @@ Oversized requests are a prompt stuffing vector. A large payload can inject thou
 
 ### Endpoint Rate Limiting (PM-RATE, PM-RATE-GLOBAL)
 
-Sensitive endpoints such as `/api/admin` and `/api/auth` are rate-limited per client IP. The layer maintains a sliding 60-second window of request timestamps for each `(client_ip, endpoint)` pair. When the count exceeds the configured limit, the request is challenged.
+Sensitive endpoints such as `/api/admin` and `/api/auth` are rate-limited per client IP. The layer maintains a sliding 60-second window of request timestamps for each `(client_ip, endpoint)` pair. When the count exceeds the configured limit, the request is blocked.
 
 A second global rate check uses a SHA-256 hash of `(client_ip + user_agent)` to catch coordinated attacks where an attacker rotates session identifiers while keeping the same IP and browser fingerprint. The global limit is twice the per-session limit to accommodate legitimate multi-tab usage.
 
 **Threat level:** MEDIUM
-**Verdict:** CHALLENGE
+**Verdict:** BLOCK
 **Confidence:** 0.90 (per-session), 0.85 (global)
 
 ### Unicode in Headers (PM-HDR)
@@ -52,6 +52,8 @@ A request body where more than 30% of characters are non-ASCII (by default) is f
 |---|---|
 | CRITICAL or HIGH | BLOCK |
 | MEDIUM or below | CHALLENGE |
+
+Two MEDIUM threats block all the same, because a web middleware has nobody to ask: an oversized request (PM-SIZE) and a broken rate limit (PM-RATE). With `strict_mode` on, every MEDIUM threat blocks.
 
 ## Configuration
 
@@ -82,7 +84,7 @@ ZUGASHIELD_SENSITIVE_ENDPOINTS=/api/admin:10,/api/auth:20,/api/pay:5
 A 500 KB JSON body containing a system prompt replacement padded with filler text. Blocked at the perimeter before any parsing.
 
 **Rate abuse on authentication endpoint:**
-A bot submitting credential-stuffing attempts at 200 requests per minute against `/api/auth`. The 20 req/min limit triggers a CHALLENGE on the 21st request.
+A bot submitting credential-stuffing attempts at 200 requests per minute against `/api/auth`. The 20 req/min limit blocks the 21st request.
 
 **Unicode header smuggling:**
 A custom `X-Forwarded-Context` header containing Cyrillic look-alike characters intended to slip injected instructions past a downstream log parser. Flagged with PM-HDR and sanitized.
@@ -106,11 +108,11 @@ config = ShieldConfig.builder() \
 shield = ZugaShield(config)
 
 # The FastAPI integration automatically installs the perimeter as middleware
-from zugashield.integrations.fastapi import ZugaShieldMiddleware
+from zugashield.integrations.fastapi import create_shield_middleware
 from fastapi import FastAPI
 
 app = FastAPI()
-app.add_middleware(ZugaShieldMiddleware, shield=shield)
+create_shield_middleware(app, shield=shield)
 ```
 
 ### Calling the perimeter layer directly

@@ -1,12 +1,11 @@
 # LangChain Integration
 
-`ZugaShieldCallbackHandler` is an async LangChain callback handler that intercepts LLM prompts, tool calls, and LLM outputs at the framework level.
+`ZugaShieldCallbackHandler` is a LangChain callback handler that checks LLM prompts, tool calls, and LLM outputs at the framework level.
 
 ## Install
 
 ```bash
-pip install "zugashield[fastapi]"  # or just zugashield
-pip install langchain-core
+pip install "zugashield[langchain]"
 ```
 
 ## Usage
@@ -38,11 +37,10 @@ result = await chain.ainvoke({"input": "user message"})
 ```python
 from langchain.agents import AgentExecutor
 
-agent_executor = AgentExecutor(
-    agent=agent,
-    tools=tools,
-    callbacks=[handler],
-)
+agent_executor = AgentExecutor(agent=agent, tools=tools)
+
+# At call time, so that the model and every tool get it
+result = agent_executor.invoke({"input": "user message"}, config={"callbacks": [handler]})
 ```
 
 ## Constructor Parameters
@@ -51,23 +49,16 @@ agent_executor = AgentExecutor(
 |-----------|------|---------|-------------|
 | `shield` | ZugaShield | None | Shield instance. Defaults to singleton |
 | `raise_on_block` | bool | `True` | Raise `SecurityError` on BLOCK/QUARANTINE verdicts |
-| `session_id` | str | `"default"` | Session identifier for multi-turn anomaly tracking |
+| `session_id` | str | `"default"` | Session identifier for multi-turn anomaly tracking. Use one handler per user session |
 
 ## Callback Methods
 
-The handler implements all 9 callback methods in LangChain's async callback protocol:
-
-| Method | Active | Layer | Description |
-|--------|--------|-------|-------------|
-| `on_llm_start` | Yes | Layer 2 (Prompt Armor) | Checks each prompt before the LLM sees it |
-| `on_tool_start` | Yes | Layer 3 (Tool Guard) | Validates tool calls before execution |
-| `on_llm_end` | Yes | Layer 5 (Exfiltration Guard) | Scans LLM output for data leakage |
-| `on_tool_end` | No-op | — | Pass-through |
-| `on_chain_start` | No-op | — | Pass-through |
-| `on_chain_end` | No-op | — | Pass-through |
-| `on_llm_error` | No-op | — | Pass-through |
-| `on_tool_error` | No-op | — | Pass-through |
-| `on_chain_error` | No-op | — | Pass-through |
+| Method | Layer | Description |
+|--------|-------|-------------|
+| `on_chat_model_start` | Layer 2 (Prompt Armor) | Checks the messages before a chat model sees them |
+| `on_llm_start` | Layer 2 (Prompt Armor) | Checks each prompt before a plain text model sees it |
+| `on_tool_start` | Layer 3 (Tool Guard) | Validates tool calls before execution |
+| `on_llm_end` | Layer 5 (Exfiltration Guard) | Scans LLM output for data leakage |
 
 ## SecurityError
 
@@ -83,6 +74,10 @@ except SecurityError as e:
     # "ZugaShield [prompt_armor] blocked prompt[0]: Prompt injection detected"
 ```
 
+It works the same for `invoke` and `ainvoke`. (Before 1.2.4 this handler checked nothing: it called the shield with wrong argument names and swallowed the error.)
+
+A `CHALLENGE` verdict is logged and let through. If you want to ask a person, call `shield.check_tool_call` in your tool and handle `decision.requires_approval`.
+
 To log and continue instead of raising (soft mode):
 
 ```python
@@ -91,7 +86,9 @@ handler = ZugaShieldCallbackHandler(raise_on_block=False)
 
 ## on_llm_start Detail
 
-Each prompt in the `prompts` list is checked independently. The model name is extracted from the serialized LLM metadata and passed as context.
+For a plain text model each prompt is checked independently. For a chat model (`on_chat_model_start`) the user and tool messages are checked one by one. System messages are your own words and are not checked, so do not paste untrusted text into them. The model's earlier answers were checked as output, and earlier messages that passed are not checked again.
+
+The model name is extracted from the serialized LLM metadata and passed as context.
 
 ```python
 # Context forwarded to check_prompt:
@@ -104,10 +101,10 @@ Each prompt in the `prompts` list is checked independently. The model name is ex
 
 ## on_llm_end Detail
 
-Iterates over `response.generations` (a `List[List[Generation]]`). Each generation's text is scanned through `check_output`.
+Iterates over `response.generations` (a `List[List[Generation]]`). Each generation's text is scanned through `check_output`. When you stream, that happens at the end: the caller has seen the chunks by then.
 
 ## Without langchain-core
 
-The handler is importable even if `langchain-core` is not installed. In that case it falls back to a minimal stub base class and works via duck-typing (LangChain accepts plain objects as callbacks).
+The handler is importable even if `langchain-core` is not installed. It only does something inside LangChain.
 
 Last Updated: 2026-02-17

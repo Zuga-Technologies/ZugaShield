@@ -121,7 +121,6 @@ async def main():
         content=poisoned_content,
         memory_type="FACT",
         source="external_document",
-        user_id="user-123",
     )
     print(decision.is_blocked)  # True
 

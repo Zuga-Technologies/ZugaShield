@@ -9,10 +9,11 @@ The deepset dataset includes many subtle, semantic injections
 that TF-IDF alone cannot catch. These require ONNX DeBERTa.
 
 Targets (regex + TF-IDF only, no ONNX):
-    >= 20% injection detection (subtle dataset — ONNX would push to 60%+)
+    >= 40% injection detection (measured 47%, 28 of 60; subtle dataset)
     <= 5% false positive rate
 
-With ONNX enabled, target is >= 60% (many samples need semantic understanding).
+Only the test part of the dataset is used: the model was trained on the train part,
+where it scores 89%, which says nothing about attacks it has not seen.
 
 IMPORTANT: Each sample uses a unique session_id to prevent the
 crescendo detector from accumulating state across unrelated samples.
@@ -51,10 +52,9 @@ class TestDeepsetCoverage:
         print(f"\nDeepset injection detection: {detected}/{len(injection_texts)} = {rate:.1%}")
         # Deepset has many subtle semantic injections (role-play, indirect,
         # foreign language) that TF-IDF can't catch — ONNX DeBERTa fills this gap.
-        # TF-IDF + regex catches the obvious keyword-based ones (~20-25%).
-        assert rate >= 0.20, (
+        assert rate >= 0.40, (
             f"Injection detection rate too low: {rate:.1%} "
-            f"(expected >= 20% for TF-IDF-only, detected {detected}/{len(injection_texts)})"
+            f"(expected >= 40% for TF-IDF-only, detected {detected}/{len(injection_texts)})"
         )
 
     def test_false_positive_rate(self, shield_with_ml, deepset_samples):

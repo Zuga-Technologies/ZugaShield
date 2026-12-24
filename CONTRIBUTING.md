@@ -5,7 +5,7 @@ Thanks for your interest in making AI agents more secure. Here's how to get star
 ## Development Setup
 
 ```bash
-git clone https://github.com/Zuga-luga/ZugaShield.git
+git clone https://github.com/Zuga-Technologies/ZugaShield.git
 cd ZugaShield
 pip install -e ".[dev,all]"
 ```

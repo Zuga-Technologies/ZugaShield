@@ -109,7 +109,7 @@ The `check_document()` method scans documents before they are added to a vector 
 | Max Threat Level | Verdict |
 |---|---|
 | HIGH or CRITICAL | BLOCK |
-| MEDIUM | CHALLENGE |
+| MEDIUM | CHALLENGE (BLOCK with `strict_mode`) |
 
 ### Recall Path
 

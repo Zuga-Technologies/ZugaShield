@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter, defaultdict, deque
+from datetime import datetime
 from typing import Any, Dict, List, TYPE_CHECKING
 
 from zugashield.types import (
@@ -28,6 +29,7 @@ from zugashield.types import (
     ShieldDecision,
     ShieldVerdict,
     allow_decision,
+    strongest_verdict,
 )
 
 if TYPE_CHECKING:
@@ -72,6 +74,14 @@ _CHAIN_PATTERNS = [
         ThreatLevel.HIGH,
     ),
 ]
+
+
+def _age_seconds(event: ThreatDetection) -> float:
+    """Seconds since an event. Its default time is UTC without a timezone, which
+    datetime.timestamp() would read as local time, hours off outside UTC."""
+    stamp = event.timestamp
+    now = datetime.now(stamp.tzinfo) if stamp.tzinfo else datetime.utcnow()
+    return (now - stamp).total_seconds()
 
 
 class AnomalyDetectorLayer:
@@ -173,7 +183,11 @@ class AnomalyDetectorLayer:
             ].index(t.level),
         )
 
-        verdict = ShieldVerdict.BLOCK if max_threat.level >= ThreatLevel.CRITICAL else ShieldVerdict.CHALLENGE
+        # CRITICAL blocks, anything below is challenged, and never weaker than what
+        # a threat itself asks for: a HIGH chain attack asks for QUARANTINE.
+        block_from = ThreatLevel.MEDIUM if self._config.strict_mode else ThreatLevel.CRITICAL
+        by_level = ShieldVerdict.BLOCK if max_threat.level >= block_from else ShieldVerdict.CHALLENGE
+        verdict = strongest_verdict([by_level, *(t.verdict for t in threats)])
 
         return ShieldDecision(
             verdict=verdict,
@@ -189,9 +203,8 @@ class AnomalyDetectorLayer:
         if len(events) < 2:
             return threats
 
-        now = time.time()
         # Look at events in the last 5 minutes
-        recent = [e for e in events if (now - e.timestamp.timestamp()) < 300]
+        recent = [e for e in events if _age_seconds(e) < 300]
         recent_categories = Counter(e.category for e in recent)
 
         for required_cats, min_count, desc, escalated_level in _CHAIN_PATTERNS:

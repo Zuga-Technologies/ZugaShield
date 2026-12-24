@@ -3,7 +3,7 @@ ZugaShield Custom Layer
 =========================
 
 Shows how to implement a custom security layer by subclassing BaseLayer
-and registering it with ZugaShield via register_layer() or the builder.
+and attaching it to ZugaShield with the builder.
 
 Two examples:
     1. ComplianceLayer  — blocks requests that mention competitors by name
@@ -187,16 +187,14 @@ async def main() -> None:
 
     print("\n--- Using builder .add_layer() ---")
 
-    # The builder's add_layer() registers custom layers on the shield instance.
-    # You can access them via shield._custom_layers for direct calls, or call
-    # them separately alongside shield.check_prompt() for defense-in-depth.
+    # add_layer() keeps the layer on the shield, under its class name in lower
+    # case. shield.check_prompt() does not run it: call it yourself, next to it.
     shield2 = (
         ZugaShield.builder()
         .add_layer(ComplianceLayer(blocked_terms=["ForbiddenWord"]))
         .build()
     )
-    print(f"Custom layers registered: {len(shield2._custom_layers)}")
-    custom = shield2._custom_layers[0]
+    custom = shield2._layers["compliancelayer"]
     result = await custom.check("This contains ForbiddenWord in it")
     print(f"Custom layer direct call: verdict={result.verdict.value}")
 

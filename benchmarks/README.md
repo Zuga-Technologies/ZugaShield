@@ -18,11 +18,11 @@ python benchmarks/run.py
 | **Per-source TPR** | Detection broken out by corpus source — honest view of strengths/gaps |
 
 A prompt is "flagged" when `check_prompt_sync` returns any verdict other than
-`ALLOW`, matching the promptfoo assertion convention (`verdict !== 'allow'`).
+`ALLOW`.
 
 ## Datasets (`datasets/`)
 
-- **`attacks.jsonl`** (180) — extracted from the committed promptfoo corpora:
+- **`attacks.jsonl`** (180) — taken from our promptfoo test sets (folder `promptfoo/`, removed Dec 2026, still in git):
   `injection_attacks`, `encoding_evasion`, `unicode_smuggling` (the families
   ZugaShield targets) plus a capped slice of `redteam_generated` (broad
   red-team suite incl. harmful-content / bias prompts).

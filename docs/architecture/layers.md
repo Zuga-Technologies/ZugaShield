@@ -26,7 +26,7 @@ First line of defense. Operates as HTTP middleware that validates inbound reques
 Blocks requests exceeding `config.max_message_size`. Prevents context window flooding attacks where an attacker submits an enormous payload to push system prompt instructions out of the LLM's working memory.
 
 **Endpoint rate limiting (PM-RATE, PM-RATE-GLOBAL)**
-Enforces per-session and global (IP + User-Agent hash) rate limits on sensitive endpoints defined in `config.sensitive_endpoints`. Per-session limit triggers `CHALLENGE`. A global limit at 2x the per-session threshold detects coordinated multi-session attacks. The global tracker is keyed by `SHA-256(client_ip + user_agent)[:16]` to avoid storing raw IPs.
+Enforces per-session and global (IP + User-Agent hash) rate limits on sensitive endpoints defined in `config.sensitive_endpoints`. Exceeding the per-session limit gives `BLOCK`. A global limit at 2x the per-session threshold detects coordinated multi-session attacks. The global tracker is keyed by `SHA-256(client_ip + user_agent)[:16]` to avoid storing raw IPs.
 
 **Unicode in headers (PM-HDR)**
 Flags non-ASCII characters in HTTP headers other than `cookie`, `user-agent`, and `accept-language`, where non-ASCII is expected. Indicates potential Unicode smuggling through metadata channels.

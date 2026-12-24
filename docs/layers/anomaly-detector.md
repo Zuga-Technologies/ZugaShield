@@ -90,6 +90,8 @@ When the current session score exceeds the configured anomaly threshold (default
 | CRITICAL | BLOCK |
 | HIGH or below | CHALLENGE |
 
+The decision is never weaker than a single threat asks for, so a HIGH chain attack or an alternating pattern gives QUARANTINE. With `strict_mode` on, MEDIUM and up is BLOCK.
+
 ## Configuration
 
 | Option | Environment Variable | Default | Description |
@@ -126,7 +128,7 @@ A lower decay rate causes scores to drop faster between checks, increasing toler
 
 **Alternating evasion pattern:** An attacker sends the sequence: malicious (HIGH) → benign (NONE) → malicious (HIGH) → benign (NONE) → malicious (HIGH) → benign (NONE). After 6 events with 3+ alternations, AD-ALT fires (HIGH, QUARANTINE).
 
-**Session resetting attempt:** After accumulating a score of 70 (triggering AD-SCORE), the attacker goes silent for several minutes hoping the score decays. With a decay rate of 0.95, the score falls from 70 to 70 × 0.95^n, but the lifetime floor locks it at 70 × 0.2 = 14. The session remains elevated and the attacker cannot return to a clean slate.
+**Session resetting attempt:** After accumulating a score of 70 (triggering AD-SCORE), the attacker goes silent for several minutes hoping the score decays. With a decay rate of 0.95, the score falls from 70 to 70 × 0.95^n, but the lifetime floor locks it at 70 × 0.2 = 14. The session keeps some of its risk and the attacker cannot return to a clean slate.
 
 ## Code Examples
 
@@ -142,7 +144,7 @@ from zugashield.config import ShieldConfig
 shield = ZugaShield(ShieldConfig())
 
 # Use the shield normally — anomaly correlation runs behind the scenes
-decision = await shield.check_message(user_input, session_id=session_id)
+decision = await shield.check_prompt(user_input, context={"session_id": session_id})
 ```
 
 ### Direct usage for custom orchestration

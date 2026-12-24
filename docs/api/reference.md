@@ -28,7 +28,7 @@ If `config` is None, `ShieldConfig.from_env()` is called to load from environmen
 
 ```python
 async def check_prompt(
-    user_message: str,
+    text: str,
     context: Optional[Dict] = None,
 ) -> ShieldDecision
 ```
@@ -44,13 +44,13 @@ if decision.is_blocked:
     raise ValueError("Blocked")
 ```
 
-Sync wrapper: `check_prompt_sync(user_message, context=None)`
+Sync wrapper: `check_prompt_sync(text, context=None)`
 
 #### check_output
 
 ```python
 async def check_output(
-    output: str,
+    text: str,
     context: Optional[Dict] = None,
 ) -> ShieldDecision
 ```
@@ -63,14 +63,14 @@ if decision.is_blocked:
     return "[Response redacted]"
 ```
 
-Sync wrapper: `check_output_sync(output, context=None)`
+Sync wrapper: `check_output_sync(text, context=None)`
 
 #### check_tool_call
 
 ```python
 async def check_tool_call(
-    tool_name: str,
-    params: Dict[str, Any],
+    name: str,
+    args: Optional[Dict[str, Any]] = None,
     session_id: str = "default",
 ) -> ShieldDecision
 ```
@@ -79,15 +79,15 @@ Check a tool call before execution (Layer 3: Tool Guard). Always fail-closed: if
 
 ```python
 decision = await shield.check_tool_call(
-    tool_name="bash",
-    params={"command": "ls /etc"},
+    "bash",
+    {"command": "ls /etc"},
     session_id="user-abc",
 )
 if decision.is_blocked:
     raise PermissionError("Tool call blocked")
 ```
 
-Sync wrapper: `check_tool_call_sync(tool_name, params, session_id="default")`
+Sync wrapper: `check_tool_call_sync(name, args, session_id="default")`
 
 #### check_memory_write
 
@@ -95,9 +95,7 @@ Sync wrapper: `check_tool_call_sync(tool_name, params, session_id="default")`
 async def check_memory_write(
     content: str,
     memory_type: str = "",
-    importance: str = "",
     source: str = "unknown",
-    user_id: str = "default",
     tags: Optional[List[str]] = None,
 ) -> ShieldDecision
 ```
@@ -108,11 +106,10 @@ Check memory content before storage (Layer 4: Memory Sentinel, write path).
 decision = await shield.check_memory_write(
     content=memory_text,
     source="web",
-    user_id="user-abc",
 )
 ```
 
-Sync wrapper: `check_memory_write_sync(**kwargs)`
+Sync wrapper: `check_memory_write_sync(content, **kwargs)`
 
 #### check_memory_recall
 
@@ -170,12 +167,12 @@ Check an incoming HTTP request (Layer 1: Perimeter). Used internally by the midd
 |--------|-------|-------------|
 | `check_code(code, language="python")` | Code Scanner | Scan LLM-generated code for vulnerabilities |
 | `check_reasoning(trace, stated_goal="")` | CoT Auditor | Audit a chain-of-thought trace for deceptive patterns |
-| `check_image(image_path, alt_text, ocr_text, metadata)` | Multimodal | Scan images for injection payloads |
+| `check_image(alt_text="")` | Prompt Armor | Check an image's alt text. For the file itself, its metadata and OCR text use `zugashield.multimodal.MultimodalScanner` |
 
 ### scan_tool_definitions
 
 ```python
-def scan_tool_definitions(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]
+def scan_tool_definitions(tools: List[Dict[str, Any]], server_id: str = "default") -> List[Dict[str, Any]]
 ```
 
 Synchronous. Scan MCP tool definitions for injection payloads (CVE-2025-53773). Returns the filtered list with poisoned tools removed.

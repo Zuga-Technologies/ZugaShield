@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 
 # =============================================================================
@@ -27,6 +27,40 @@ class ThreatLevel(str, Enum):
     MEDIUM = "medium"
     HIGH = "high"
     CRITICAL = "critical"
+
+    # The members are strings, and strings compare by letter: "critical" < "high"
+    # < "low" < "medium". Compare by severity instead.
+
+    @property
+    def rank(self) -> int:
+        """Severity as a number, 0 (none) to 4 (critical)."""
+        return _LEVEL_RANK[self.value]
+
+    def __lt__(self, other: object) -> bool:
+        rank = _level_rank(other)
+        return NotImplemented if rank is None else self.rank < rank
+
+    def __le__(self, other: object) -> bool:
+        rank = _level_rank(other)
+        return NotImplemented if rank is None else self.rank <= rank
+
+    def __gt__(self, other: object) -> bool:
+        rank = _level_rank(other)
+        return NotImplemented if rank is None else self.rank > rank
+
+    def __ge__(self, other: object) -> bool:
+        rank = _level_rank(other)
+        return NotImplemented if rank is None else self.rank >= rank
+
+
+_LEVEL_RANK: Dict[str, int] = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _level_rank(value: object) -> Optional[int]:
+    """Rank of a ThreatLevel or its plain string value, None for anything else."""
+    if isinstance(value, ThreatLevel):
+        return value.rank
+    return _LEVEL_RANK.get(value) if isinstance(value, str) else None
 
 
 class ThreatCategory(str, Enum):
@@ -53,6 +87,21 @@ class ShieldVerdict(str, Enum):
     CHALLENGE = "challenge"  # Ask user to confirm intent
     QUARANTINE = "quarantine"  # Log + block + alert
     BLOCK = "block"  # Hard block, no bypass
+
+
+# Weakest to strongest
+_VERDICT_ORDER = [
+    ShieldVerdict.ALLOW,
+    ShieldVerdict.SANITIZE,
+    ShieldVerdict.CHALLENGE,
+    ShieldVerdict.QUARANTINE,
+    ShieldVerdict.BLOCK,
+]
+
+
+def strongest_verdict(verdicts: Iterable[ShieldVerdict]) -> ShieldVerdict:
+    """The strongest of several verdicts, ALLOW when there are none."""
+    return max(verdicts, key=_VERDICT_ORDER.index, default=ShieldVerdict.ALLOW)
 
 
 class MemoryTrust(str, Enum):

@@ -170,8 +170,8 @@ class ZugaShieldMCPInterceptor:
         self._stats["calls_checked"] += 1
 
         decision = await shield.check_tool_call(
-            tool_name=tool_name,
-            params=arguments,
+            tool_name,
+            arguments,
             session_id=self._session_id,
         )
 
@@ -209,7 +209,7 @@ class ZugaShieldMCPInterceptor:
         """
         shield = self._get_shield()
         return await shield.check_output(
-            output=output,
+            output,
             context={"tool": tool_name, "session_id": self._session_id},
         )
 

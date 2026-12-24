@@ -47,7 +47,7 @@ an individual is officially representing the community in public spaces.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-**security@zugashield.dev** or via [GitHub Issues](https://github.com/Zuga-luga/ZugaShield/issues).
+**buga@zugabot.ai** or via [GitHub Issues](https://github.com/Zuga-Technologies/ZugaShield/issues).
 
 All complaints will be reviewed and investigated promptly and fairly.
 

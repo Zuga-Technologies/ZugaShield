@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _env_bool(key: str, default: bool = True) -> bool:
-    return os.getenv(key, str(default)).lower() in ("true", "1", "yes")
+    return os.getenv(key, str(default)).lower() in ("true", "1", "yes", "on")
 
 
 def _env_int(key: str, default: int) -> int:

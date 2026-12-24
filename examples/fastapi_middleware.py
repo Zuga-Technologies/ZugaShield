@@ -164,8 +164,8 @@ async def execute_tool(request: Request):
     session_id = body.get("session_id", "default")
 
     decision = await shield.check_tool_call(
-        tool_name=tool_name,
-        params=params,
+        tool_name,
+        params,
         session_id=session_id,
     )
     if decision.is_blocked:

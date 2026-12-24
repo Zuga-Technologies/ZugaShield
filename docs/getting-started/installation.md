@@ -78,13 +78,13 @@ Verdict: ShieldVerdict.BLOCK
 You can also run the full example suite against live attack patterns:
 
 ```bash
-git clone https://github.com/Zuga-luga/ZugaShield.git
+git clone https://github.com/Zuga-Technologies/ZugaShield.git
 cd ZugaShield
 pip install -e .
 python examples/test_it_yourself.py
 ```
 
-Expected: 10/10 attacks blocked, 0 false positives, less than 1ms average scan time.
+Expected: 10/10, that is 8 attacks blocked and 2 harmless messages passed.
 
 ## Zero Dependencies Note
 

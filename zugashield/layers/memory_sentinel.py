@@ -228,7 +228,8 @@ class MemorySentinelLayer:
             ].index(t.level),
         )
 
-        verdict = ShieldVerdict.BLOCK if max_threat.level >= ThreatLevel.HIGH else ShieldVerdict.CHALLENGE
+        block_from = ThreatLevel.MEDIUM if self._config.strict_mode else ThreatLevel.HIGH
+        verdict = ShieldVerdict.BLOCK if max_threat.level >= block_from else ShieldVerdict.CHALLENGE
         if verdict == ShieldVerdict.BLOCK:
             self._stats["blocked"] += 1
 

@@ -195,11 +195,10 @@ async def demo_integrity_check() -> None:
 
     shield = ZugaShield()
 
-    if shield._mcp_guard is None:
+    guard = shield._layers.get("mcp_guard")
+    if guard is None:
         print("  MCPGuard layer not available (mcp_guard_enabled=False in config)")
         return
-
-    guard = shield._mcp_guard
 
     # Register the original definition
     original_def = {

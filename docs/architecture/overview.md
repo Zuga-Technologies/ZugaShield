@@ -238,10 +238,10 @@ decision = await shield.check_memory_recall(memories_list)
 decision = await shield.check_document(document_text, source="external")
 
 # MCP tool definition scanning (MCP Guard)
-clean_tools, threats = shield.scan_tool_definitions(tools_list, server_id="mcp-server-1")
+clean_tools = shield.scan_tool_definitions(tools_list, server_id="mcp-server-1")
 
 # Wallet transaction (layer 7)
-decision = await shield.check_wallet_transaction(tx_type="send", to_address="0x...", amount_usd=100.0)
+decision = await shield.check_transaction(tx_type="send", to_address="0x...", amount_usd=100.0)
 
 # Chain-of-thought reasoning audit (CoT Auditor)
 decision = await shield.check_reasoning(trace, stated_goal="Book a flight")
@@ -265,7 +265,7 @@ ZUGASHIELD_MEMORY_SENTINEL_ENABLED=true
 ZUGASHIELD_EXFILTRATION_GUARD_ENABLED=true
 ZUGASHIELD_WALLET_FORTRESS_ENABLED=true
 ZUGASHIELD_LLM_JUDGE_ENABLED=false
-ZUGASHIELD_ML_ENABLED=false
+ZUGASHIELD_ML_DETECTOR_ENABLED=true
 ```
 
 Programmatic configuration via `ShieldConfig`:
@@ -276,7 +276,7 @@ from zugashield.config import ShieldConfig
 
 shield = ZugaShield(ShieldConfig(
     strict_mode=True,
-    ml_enabled=True,
+    ml_detector_enabled=True,
     anomaly_threshold=50.0,
     wallet_tx_limit=100.0,
 ))

@@ -1,6 +1,6 @@
 # MCP Integration
 
-ZugaShield ships both an MCP server (`zugashield-mcp`) that exposes 9 security tools over the Model Context Protocol, and a Python interceptor (`ZugaShieldMCPInterceptor`) that wraps any MCP client.
+ZugaShield ships both an MCP server (`zugashield-mcp`) that exposes 8 security tools over the Model Context Protocol, and a Python interceptor (`ZugaShieldMCPInterceptor`) that wraps any MCP client.
 
 ## Install
 
@@ -19,7 +19,7 @@ python -m zugashield_mcp.server
 zugashield-mcp
 ```
 
-### 9 Tools
+### 8 Tools
 
 | Tool | Description |
 |------|-------------|
@@ -31,7 +31,8 @@ zugashield-mcp
 | `scan_document` | Pre-ingestion scanning for RAG documents |
 | `get_threat_report` | Get current threat statistics and audit log |
 | `get_config` | Get current ZugaShield configuration and enabled layers |
-| `update_config` | Update shield configuration (strict_mode, enabled) |
+
+There is no tool to change the settings: the agent being guarded must not be able to switch its guard off. Use environment variables.
 
 ### Tool Response Format
 
