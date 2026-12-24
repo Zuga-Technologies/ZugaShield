@@ -253,12 +253,14 @@ shield = ZugaShield(config)
 # Add allowlisted addresses to the wallet fortress layer directly
 shield.wallet_fortress.add_allowlisted_address("0xYourOwnAddress...")
 
-# The shield orchestrator routes wallet_send/wallet_approve tool calls
-# through Wallet Fortress automatically when using the tool guard integration
+# Tool calls are not routed to Wallet Fortress for you: call check_transaction
 async def handle_tool_call(tool_name: str, params: dict, session_id: str):
     if tool_name in ("wallet_send", "wallet_approve", "wallet_sign"):
-        # Wallet Fortress is called as part of the shield.check_tool() flow
-        decision = await shield.check_tool(tool_name, params, session_id)
+        decision = await shield.check_transaction(
+            tx_type=tool_name.removeprefix("wallet_"),
+            to_address=params["to"],
+            amount_usd=params["amount_usd"],
+        )
         if decision.verdict.value == "block":
             return {"error": "Transaction blocked by Wallet Fortress"}
         # Present challenge to user...

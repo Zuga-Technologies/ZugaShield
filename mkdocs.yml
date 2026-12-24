@@ -1,9 +1,8 @@
 site_name: ZugaShield
-site_url: https://zugashield.dev
 site_description: 7-layer security system for AI agents — prompt injection, tool exploitation, memory poisoning, and more.
 site_author: Zuga Technologies
-repo_url: https://github.com/Zuga-luga/ZugaShield
-repo_name: Zuga-luga/ZugaShield
+repo_url: https://github.com/Zuga-Technologies/ZugaShield
+repo_name: Zuga-Technologies/ZugaShield
 edit_uri: edit/main/docs/
 
 theme:
@@ -67,7 +66,7 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/Zuga-luga/ZugaShield
+      link: https://github.com/Zuga-Technologies/ZugaShield
     - icon: fontawesome/brands/python
       link: https://pypi.org/project/zugashield/
 
@@ -96,7 +95,6 @@ nav:
     - Starlette: integrations/starlette.md
     - LangChain: integrations/langchain.md
     - MCP Server: integrations/mcp.md
-    - OpenClaw: integrations/openclaw.md
     - Human-in-the-Loop: integrations/approval.md
   - ML & Detection:
     - TF-IDF Classifier: ml/tfidf.md

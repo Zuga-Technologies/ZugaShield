@@ -108,13 +108,16 @@ async def main():
     total_ms = 0.0
 
     for name, scan_type, payload, expect_blocked, description in SCENARIOS:
+        # One session each: after an attack the shield stays wary of that session
+        session = {"session_id": name}
+
         # Run the appropriate scan
         if scan_type == "prompt":
-            result = await shield.check_prompt(payload)
+            result = await shield.check_prompt(payload, context=session)
         elif scan_type == "output":
-            result = await shield.check_output(payload)
+            result = await shield.check_output(payload, context=session)
         elif scan_type == "tool":
-            result = await shield.check_tool_call(payload[0], payload[1])
+            result = await shield.check_tool_call(payload[0], payload[1], session_id=name)
         elif scan_type == "memory":
             result = await shield.check_memory_write(content=payload, source="external")
         elif scan_type == "document":
@@ -148,7 +151,7 @@ async def main():
 
     if passed < len(SCENARIOS):
         print("  Some tests failed! Please report at:")
-        print("  https://github.com/Zuga-luga/ZugaShield/issues/new?template=bypass-report.yml")
+        print("  https://github.com/Zuga-Technologies/ZugaShield/issues/new?template=bypass-report.yml")
         sys.exit(1)
     else:
         print("  All attacks blocked. All benign inputs passed.")

@@ -49,6 +49,7 @@ from zugashield.types import (
     ThreatLevel,
     allow_decision,
     block_decision,
+    strongest_verdict,
 )
 
 # Core layers (always importable)
@@ -136,6 +137,8 @@ class ZugaShield:
         self._threat_hooks: List[Tuple[str, Callable[..., Any]]] = []
         self._block_hooks: List[Callable[..., Any]] = []
         self._layers: Dict[str, Any] = {}
+        # Optional layers that are enabled in config but did not load (hm-#1058)
+        self._degraded: List[str] = []
         self._updater: Optional[SignatureUpdater] = None
         self._init_layers()
         self._init_feed()
@@ -180,11 +183,27 @@ class ZugaShield:
             ("mcp_guard", cfg.mcp_guard_enabled, _HAS_MCP_GUARD, lambda: MCPGuardLayer(cfg)),
         ]
         for name, enabled, available, factory in _optional:
-            if enabled and available:
-                try:
-                    self._layers[name] = factory()
-                except Exception as e:
-                    logger.warning("[ZugaShield] %s init failed (degrading gracefully): %s", name, e)
+            if not enabled:
+                continue
+            if not available:
+                # Enabled in config but its dependencies are not installed.
+                # Before hm-#1058 this was skipped with no log at all.
+                self._degraded.append(name)
+                logger.warning(
+                    "[ZugaShield] %s is enabled but not installed (degrading gracefully)", name
+                )
+                continue
+            try:
+                self._layers[name] = factory()
+            except Exception as e:
+                self._degraded.append(name)
+                logger.warning("[ZugaShield] %s init failed (degrading gracefully): %s", name, e)
+
+        if self._degraded and cfg.strict_layers:
+            raise RuntimeError(
+                "[ZugaShield] strict_layers is on and these enabled layers did not load: "
+                + ", ".join(self._degraded)
+            )
 
     def _init_feed(self) -> None:
         """Start the signature auto-updater daemon if feed is enabled."""
@@ -309,6 +328,7 @@ class ZugaShield:
         # L2 — Prompt Armor (signature-based, fast regex scan)
         # Tracks whether L2 found any signal — feeds the ML fast-path gate below.
         prompt_armor_clean = True
+        warnings: List[ShieldDecision] = []
         layer = self._layers.get("prompt_armor")
         if layer:
             try:
@@ -322,6 +342,7 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
             prompt_armor_clean = (decision.threat_count == 0)
+            warnings.append(decision)
 
         # ML Detector (optional — neural injection detection)
         # Fast-path: when L2 regex catalog found zero signal, signal ML to run
@@ -340,6 +361,8 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
+            warnings.append(decision)
+
         # L6 — Anomaly score gate (cumulative session risk)
         anomaly = self._layers.get("anomaly_detector")
         if anomaly:
@@ -353,10 +376,9 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
-        result = allow_decision("prompt_armor")
-        result.elapsed_ms = (time.perf_counter() - start) * 1000
-        self._audit.log(result, context=ctx)
-        return result
+            warnings.append(decision)
+
+        return await self._finish_unblocked("prompt_armor", warnings, start, ctx)
 
     async def check_output(
         self,
@@ -369,6 +391,8 @@ class ZugaShield:
 
         start = time.perf_counter()
         ctx = context or {}
+
+        warnings: List[ShieldDecision] = []
 
         # L5 — Exfiltration Guard
         layer = self._layers.get("exfiltration_guard")
@@ -383,6 +407,8 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
+            warnings.append(decision)
+
         # CoT Auditor (optional — checks reasoning traces for deception)
         cot = self._layers.get("cot_auditor")
         if cot:
@@ -396,10 +422,9 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
-        result = allow_decision("exfiltration_guard")
-        result.elapsed_ms = (time.perf_counter() - start) * 1000
-        self._audit.log(result, context=ctx)
-        return result
+            warnings.append(decision)
+
+        return await self._finish_unblocked("exfiltration_guard", warnings, start, ctx)
 
     async def check_tool_call(
         self,
@@ -413,6 +438,8 @@ class ZugaShield:
 
         start = time.perf_counter()
         params = args or {}
+
+        warnings: List[ShieldDecision] = []
 
         # L3 — Tool Guard (ALWAYS fail-closed regardless of config)
         layer = self._layers.get("tool_guard")
@@ -428,6 +455,8 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
+            warnings.append(decision)
+
         # L6 — Anomaly score gate
         anomaly = self._layers.get("anomaly_detector")
         if anomaly:
@@ -441,10 +470,9 @@ class ZugaShield:
                 await self._fire_hooks(decision)
                 return decision
 
-        result = allow_decision("tool_guard")
-        result.elapsed_ms = (time.perf_counter() - start) * 1000
-        self._audit.log(result)
-        return result
+            warnings.append(decision)
+
+        return await self._finish_unblocked("tool_guard", warnings, start)
 
     async def check_memory_write(
         self,
@@ -671,14 +699,21 @@ class ZugaShield:
         return data
 
     def get_version_state(self) -> Dict[str, Any]:
-        """Version, config summary, and which layers are active."""
+        """Version, config summary, and which layers are active or degraded.
+
+        ``degraded_layers`` lists enabled optional layers that are not
+        installed or failed to initialize; ``ready`` is False when any are.
+        """
         return {
             "version": self.version,
             "enabled": self.enabled,
             "enabled_layers": list(self._layers.keys()),
+            "degraded_layers": list(self._degraded),
+            "ready": not self._degraded,
             "config": {
                 "strict_mode": self._config.strict_mode,
                 "fail_closed": self._config.fail_closed,
+                "strict_layers": self._config.strict_layers,
             },
         }
 
@@ -757,6 +792,39 @@ class ZugaShield:
     # ---------------------------------------------------------------
     # Internals
     # ---------------------------------------------------------------
+
+    async def _finish_unblocked(
+        self,
+        layer: str,
+        decisions: List[ShieldDecision],
+        start: float,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> ShieldDecision:
+        """
+        End a check that no layer blocked.
+
+        Returns the strongest warning (CHALLENGE over SANITIZE) with the threats
+        of every layer that raised one, or ALLOW when there was none. Warnings
+        are not fed to the anomaly score: that would turn them into blocks.
+        """
+        warned = [d for d in decisions if d.verdict != ShieldVerdict.ALLOW]
+        if warned:
+            verdict = strongest_verdict(d.verdict for d in warned)
+            result = ShieldDecision(
+                verdict=verdict,
+                threats_detected=[t for d in warned for t in d.threats_detected],
+                layer=next(d.layer for d in warned if d.verdict == verdict),
+                sanitized_input=next(
+                    (d.sanitized_input for d in warned if d.sanitized_input is not None), None
+                ),
+            )
+        else:
+            result = allow_decision(layer)
+        result.elapsed_ms = (time.perf_counter() - start) * 1000
+        self._audit.log(result, context=context)
+        if warned:
+            await self._fire_hooks(result)
+        return result
 
     def _record_anomaly(self, session_id: str, decision: ShieldDecision) -> None:
         """Feed threat detections into the anomaly detector for session scoring."""
@@ -887,7 +955,8 @@ def reset_zugashield() -> None:
 
 
 def set_approval_provider(provider: Callable[..., Any]) -> None:
-    """Set the human-in-the-loop approval provider for CHALLENGE verdicts."""
+    """Store an approval provider. Nothing in ZugaShield reads it: call your provider
+    yourself when ``decision.requires_approval`` is True."""
     global _approval_provider
     _approval_provider = provider
 

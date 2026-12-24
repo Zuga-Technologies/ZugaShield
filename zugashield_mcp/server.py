@@ -2,7 +2,7 @@
 ZugaShield MCP Server
 ======================
 
-Model Context Protocol server providing 9 security scanning tools
+Model Context Protocol server providing 8 security scanning tools
 for AI agents. Runs as stdio transport.
 
 Usage:
@@ -19,7 +19,9 @@ Tools provided:
     6. scan_document    - Pre-ingestion scanning for RAG documents
     7. get_threat_report - Get current threat statistics
     8. get_config       - Get current shield configuration
-    9. update_config    - Update shield configuration
+
+There is no tool to change the settings: the agent being guarded must not be able
+to switch its guard off. Use environment variables.
 """
 
 from __future__ import annotations
@@ -173,17 +175,6 @@ def create_server() -> "Server":
                     "properties": {},
                 },
             ),
-            Tool(
-                name="update_config",
-                description="Update ZugaShield configuration",
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "strict_mode": {"type": "boolean", "description": "Enable strict mode"},
-                        "enabled": {"type": "boolean", "description": "Enable/disable shield"},
-                    },
-                },
-            ),
         ]
 
     @server.call_tool()
@@ -245,13 +236,6 @@ def create_server() -> "Server":
 
             elif name == "get_config":
                 result = shield.get_version_state()
-
-            elif name == "update_config":
-                if "strict_mode" in arguments:
-                    shield._config.strict_mode = arguments["strict_mode"]
-                if "enabled" in arguments:
-                    shield._config.enabled = arguments["enabled"]
-                result = {"status": "updated", "config": shield.get_version_state()}
 
             else:
                 result = {"error": f"Unknown tool: {name}"}

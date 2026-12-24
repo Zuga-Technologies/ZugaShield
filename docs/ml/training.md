@@ -62,6 +62,8 @@ Config                                 Samples  CV F1  Deepset  Gandalf  Combine
 R3h: C=50+ng26+100K+cap               27000    0.912  88.7%    100.0%     92.1%   0.0%
 ```
 
+These deepset and Gandalf numbers are measured on the train parts, which are also training data. Use them to compare configurations, not as detection rates; those are under [Benchmark Results](../architecture/ml-detection.md#benchmark-results).
+
 The scoring formula weights combined recall, deepset recall, and false positive rate:
 
 ```python

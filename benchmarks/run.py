@@ -11,8 +11,7 @@ reports a reproducible markdown scorecard:
     - Per-layer detection breakdown (which layer caught each attack)
     - Per-source attack detection (honest view of strengths/gaps)
 
-A prompt is "flagged" when ZugaShield returns any verdict other than ALLOW,
-matching the promptfoo assertion convention (`verdict !== 'allow'`).
+A prompt is "flagged" when ZugaShield returns any verdict other than ALLOW.
 
 Reproducibility:
     - Deterministic input order, fixed config, no network access.

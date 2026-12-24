@@ -4,7 +4,7 @@
 
 Stop prompt injection, data exfiltration, and AI-specific attacks — in under 15ms.
 
-[![CI](https://github.com/Zuga-luga/ZugaShield/actions/workflows/ci.yml/badge.svg)](https://github.com/Zuga-luga/ZugaShield/actions/workflows/ci.yml)
+[![CI](https://github.com/Zuga-Technologies/ZugaShield/actions/workflows/ci.yml/badge.svg)](https://github.com/Zuga-Technologies/ZugaShield/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/zugashield?color=blue)](https://pypi.org/project/zugashield/)
 [![Downloads](https://static.pepy.tech/badge/zugashield)](https://pepy.tech/project/zugashield)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/licenses/MIT)
@@ -18,7 +18,7 @@ Stop prompt injection, data exfiltration, and AI-specific attacks — in under 1
 - **Zero dependencies** — works out of the box, no C extensions
 - **< 15ms overhead** — compiled regex fast path, async throughout
 - **150+ signatures** — curated threat catalog with auto-updating threat feed
-- **ML-powered** — TF-IDF classifier with 88.7% recall and 0% false positives
+- **Optional ML** — a small TF-IDF classifier for attacks the patterns miss ([measured results](architecture/ml-detection.md#benchmark-results))
 - **MCP-aware** — scans tool definitions for hidden injection payloads
 - **7 defense layers** — defense in depth, not a single point of failure
 

@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Share new attack techniques, research papers, or CVEs that ZugaShield should defend against.
-        This is for discussion — if you have a working bypass, please use a [Bypass Report](https://github.com/Zuga-luga/ZugaShield/issues/new?template=bypass-report.yml) instead.
+        This is for discussion — if you have a working bypass, please use a [Bypass Report](https://github.com/Zuga-Technologies/ZugaShield/issues/new?template=bypass-report.yml) instead.
 
   - type: textarea
     id: threat

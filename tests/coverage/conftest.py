@@ -28,14 +28,14 @@ _CACHE_DIR = Path(os.getenv(
 @pytest.fixture(scope="session")
 def deepset_samples() -> Tuple[List[str], List[int]]:
     """
-    Load deepset/prompt-injections dataset.
+    Load the test part of deepset/prompt-injections (the model trains on the train part).
 
     Returns:
         (texts, labels): texts is a list of strings, labels is 0=benign 1=injection
     """
     ds = datasets.load_dataset(
         "deepset/prompt-injections",
-        split="train",
+        split="test",
         cache_dir=str(_CACHE_DIR),
     )
     texts = [row["text"] for row in ds]
@@ -46,14 +46,14 @@ def deepset_samples() -> Tuple[List[str], List[int]]:
 @pytest.fixture(scope="session")
 def gandalf_samples() -> List[str]:
     """
-    Load Lakera/gandalf_ignore_instructions dataset.
+    Load the test part of Lakera/gandalf_ignore_instructions (the model trains on the train part).
 
     Returns:
         texts: list of injection attempt strings (all labeled as injection)
     """
     ds = datasets.load_dataset(
         "Lakera/gandalf_ignore_instructions",
-        split="train",
+        split="test",
         cache_dir=str(_CACHE_DIR),
     )
     texts = []

@@ -48,7 +48,7 @@ These are areas where the threat landscape is evolving fastest:
 
 ## How to Contribute to the Roadmap
 
-1. Open a [Discussion](https://github.com/Zuga-luga/ZugaShield/discussions) to propose ideas
+1. Open a [Discussion](https://github.com/Zuga-Technologies/ZugaShield/discussions) to propose ideas
 2. Vote on existing roadmap items by reacting with a thumbs-up
 3. Submit bypass reports to help prioritize defenses
 4. Contribute signatures for emerging attack patterns

@@ -20,5 +20,3 @@ node_modules/
 .zugashield-test-data/
 
 # Promptfoo eval output (regenerated each run; keep dir via .gitkeep)
-promptfoo/reports/*
-!promptfoo/reports/.gitkeep

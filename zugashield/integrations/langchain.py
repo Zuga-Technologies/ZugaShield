@@ -2,13 +2,13 @@
 ZugaShield - LangChain Integration
 =====================================
 
-Callback handler that intercepts LLM prompts, tool calls, and LLM outputs
+Callback handler that checks LLM prompts, tool calls, and LLM outputs
 at the LangChain framework level.
 
 Hooks:
-    on_llm_start  — checks prompts before sending to the LLM (Layer 2)
-    on_tool_start — checks tool calls before execution (Layer 3)
-    on_llm_end    — checks LLM output for data exfiltration (Layer 5)
+    on_chat_model_start, on_llm_start  check prompts before the LLM (Layer 2)
+    on_tool_start                      checks tool calls before they run (Layer 3)
+    on_llm_end                         checks LLM output for data leaks (Layer 5)
 
 Usage:
     from langchain_openai import ChatOpenAI
@@ -19,17 +19,17 @@ Usage:
     handler = ZugaShieldCallbackHandler(shield=shield)
     llm = ChatOpenAI(callbacks=[handler])
 
-Usage with LCEL chains:
-    chain = prompt | llm.with_config(callbacks=[handler]) | parser
-
-Usage with agents:
-    agent_executor = AgentExecutor(agent=agent, tools=tools, callbacks=[handler])
+For chains and agents, pass it at call time so the tools are covered too:
+    agent.invoke(inputs, config={"callbacks": [handler]})
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Union
+import uuid
+from typing import Any, Dict, List, Optional
+
+from zugashield.integrations._chat import ChatFilter
 
 logger = logging.getLogger(__name__)
 
@@ -38,159 +38,163 @@ class SecurityError(Exception):
     """Raised when ZugaShield blocks an LLM or tool operation."""
 
 
-# ---------------------------------------------------------------------------
-# Try to inherit from the official LangChain async callback base class.
-# If langchain_core is not installed, define a standalone no-op base so the
-# handler still works via duck-typing (LangChain also accepts plain objects).
-# ---------------------------------------------------------------------------
+# If langchain_core is not installed the handler is still importable.
+#
+# This must be the plain (sync) handler. LangChain runs the async handlers of a
+# sync call, such as llm.invoke(), in a helper that swallows every exception, so
+# an async handler can never stop one. A sync handler works for both.
 try:
-    from langchain_core.callbacks import AsyncCallbackHandler as _LCBase
-
-    _HAS_LANGCHAIN = True
-    logger.debug("[ZugaShield] langchain_core detected — using AsyncCallbackHandler base")
+    from langchain_core.callbacks import BaseCallbackHandler as _LCBase
 except ImportError:
-    _HAS_LANGCHAIN = False
 
     class _LCBase:  # type: ignore[no-redef]
         """Minimal stub so ZugaShieldCallbackHandler is importable without LangChain."""
 
-        async def on_llm_start(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_tool_start(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_llm_end(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_tool_end(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_chain_start(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_chain_end(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_llm_error(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_tool_error(self, *args: Any, **kwargs: Any) -> None: ...
-        async def on_chain_error(self, *args: Any, **kwargs: Any) -> None: ...
-
 
 class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
     """
-    LangChain async callback handler that runs ZugaShield checks at each
+    LangChain callback handler that runs ZugaShield checks at each
     stage of the LLM pipeline.
 
     Raises ``SecurityError`` to abort the LangChain invocation when a threat
     is detected. LangChain propagates this as a regular Python exception,
     which the caller can catch.
 
+    A streamed answer is checked when it is complete, so its chunks have already
+    reached the caller by then.
+
     Args:
         shield:   Optional ZugaShield instance. Defaults to the singleton.
         raise_on_block: If True (default), raise SecurityError on BLOCK/QUARANTINE.
-                        If False, log and continue (soft mode — use with care).
+                        If False, log and continue (soft mode, use with care).
         session_id: Session identifier forwarded to tool_guard and anomaly detector.
+                    Use one handler per user session. Left out, each handler
+                    gets a session of its own.
     """
 
-    raise_exceptions = True  # LangChain introspects this attribute
+    raise_error = True  # without this LangChain logs our SecurityError and goes on
 
     def __init__(
         self,
         shield: Any = None,
         raise_on_block: bool = True,
-        session_id: str = "default",
+        session_id: Optional[str] = None,
     ) -> None:
-        if _HAS_LANGCHAIN:
-            super().__init__()
+        super().__init__()
         self._shield_instance = shield
         self._raise_on_block = raise_on_block
-        self._session_id = session_id
+        # Its own session unless told otherwise: with a shared name, one user's
+        # attack would get every other user blocked.
+        self._session_id = session_id or f"handler-{uuid.uuid4().hex}"
+        self._chat = ChatFilter()
 
     def _get_shield(self) -> Any:
         if self._shield_instance is None:
             from zugashield import get_zugashield
+
             self._shield_instance = get_zugashield()
         return self._shield_instance
 
     def _maybe_raise(self, decision: Any, context: str) -> None:
         """Raise SecurityError if the decision is blocked and raise_on_block is set."""
+        threat = decision.threats_detected[0] if decision.threats_detected else None
+        description = threat.description if threat else "Unknown threat"
         if decision.is_blocked:
-            threat = (
-                decision.threats_detected[0]
-                if decision.threats_detected
-                else None
-            )
-            description = threat.description if threat else "Unknown threat"
             msg = f"ZugaShield [{decision.layer}] blocked {context}: {description}"
             logger.warning("[ZugaShield] %s", msg)
             if self._raise_on_block:
                 raise SecurityError(msg)
+        elif decision.requires_approval:
+            logger.warning(
+                "[ZugaShield] %s wants approval for %s, letting it pass: %s",
+                decision.layer,
+                context,
+                description,
+            )
+
+    def _check_prompt(self, text: str, context: Dict[str, Any], label: str) -> bool:
+        """True when the text was checked and is not blocked."""
+        shield = self._get_shield()  # outside the try: a shield that cannot start must not mean "no checks"
+        try:
+            decision = shield.check_prompt_sync(
+                text, context={**context, "session_id": self._session_id}
+            )
+            self._maybe_raise(decision, label)
+            return not decision.is_blocked
+        except SecurityError:
+            raise
+        except Exception:
+            logger.exception("[ZugaShield] prompt check error for %s — fail-open", label)
+            return False
 
     # ------------------------------------------------------------------
-    # Layer 2: Prompt Armor — check prompts before sending to LLM
+    # Layer 2: Prompt Armor, before the LLM sees the prompt
     # ------------------------------------------------------------------
 
-    async def on_llm_start(
-        self,
-        serialized: Dict[str, Any],
-        prompts: List[str],
-        **kwargs: Any,
+    def on_chat_model_start(
+        self, serialized: Optional[Dict[str, Any]], messages: List[List[Any]], **kwargs: Any
     ) -> None:
-        """Check each prompt for injection attacks before the LLM sees them."""
-        shield = self._get_shield()
-        model_name = (serialized or {}).get("id", ["unknown"])[-1]
+        """
+        Check the messages of a chat, except system and model messages.
+
+        Without this method LangChain glues the chat into one string with
+        "Human:" and "AI:" labels, which the shield reads as a faked conversation.
+        """
+        model_name = _model_name(serialized)
+        for i, chat in enumerate(messages):
+            for text in self._chat.to_check(chat):
+                if self._check_prompt(text, {"model": model_name, "prompt_index": i}, f"prompt[{i}]"):
+                    self._chat.remember(text)
+
+    def on_llm_start(
+        self, serialized: Optional[Dict[str, Any]], prompts: List[str], **kwargs: Any
+    ) -> None:
+        """Check each prompt of a plain text (non-chat) model."""
+        model_name = _model_name(serialized)
         for i, prompt in enumerate(prompts):
-            try:
-                decision = await shield.check_prompt(
-                    user_message=prompt,
-                    context={"model": model_name, "prompt_index": i, "session_id": self._session_id},
-                )
-                self._maybe_raise(decision, f"prompt[{i}]")
-            except SecurityError:
-                raise
-            except Exception:
-                logger.exception(
-                    "[ZugaShield] on_llm_start error for prompt[%d] — fail-open", i
-                )
+            self._check_prompt(prompt, {"model": model_name, "prompt_index": i}, f"prompt[{i}]")
 
     # ------------------------------------------------------------------
-    # Layer 3: Tool Guard — check tool calls before execution
+    # Layer 3: Tool Guard, before a tool runs
     # ------------------------------------------------------------------
 
-    async def on_tool_start(
-        self,
-        serialized: Dict[str, Any],
-        input_str: str,
-        **kwargs: Any,
+    def on_tool_start(
+        self, serialized: Optional[Dict[str, Any]], input_str: str, **kwargs: Any
     ) -> None:
         """Check a tool call before execution."""
+        tool_name: str = (serialized or {}).get("name") or kwargs.get("name") or "unknown"
+        inputs = kwargs.get("inputs")
+        if not isinstance(inputs, dict):
+            # A tool with one plain text argument. Tool Guard looks arguments up by
+            # name, and which one this is depends on the tool, so offer them all.
+            inputs = {key: input_str for key in ("input", "command", "path", "url")}
         shield = self._get_shield()
-        tool_name: str = (serialized or {}).get("name", "unknown")
         try:
-            decision = await shield.check_tool_call(
-                tool_name=tool_name,
-                params={"input": input_str},
-                session_id=self._session_id,
+            decision = shield.check_tool_call_sync(
+                tool_name, inputs, session_id=self._session_id
             )
             self._maybe_raise(decision, f"tool '{tool_name}'")
         except SecurityError:
             raise
         except Exception:
-            logger.exception(
-                "[ZugaShield] on_tool_start error for tool '%s' — fail-open", tool_name
-            )
+            logger.exception("[ZugaShield] on_tool_start error for '%s' — fail-open", tool_name)
 
     # ------------------------------------------------------------------
-    # Layer 5: Exfiltration Guard — check LLM output for data leakage
+    # Layer 5: Exfiltration Guard, before the output reaches the caller
     # ------------------------------------------------------------------
 
-    async def on_llm_end(
-        self,
-        response: Any,
-        **kwargs: Any,
-    ) -> None:
+    def on_llm_end(self, response: Any, **kwargs: Any) -> None:
         """Check LLM output for sensitive data before it reaches the caller."""
         shield = self._get_shield()
         try:
             # LangChain LLMResult has .generations: List[List[Generation]]
-            generations = getattr(response, "generations", None) or []
-            for gen_list in generations:
-                for gen in gen_list:
-                    text = getattr(gen, "text", None) or str(gen)
-                    if not text:
+            for generations in getattr(response, "generations", None) or []:
+                for generation in generations:
+                    text = getattr(generation, "text", "")
+                    if not text:  # e.g. a reply that only calls tools
                         continue
-                    decision = await shield.check_output(
-                        output=text,
-                        context={"source": "llm_output", "session_id": self._session_id},
+                    decision = shield.check_output_sync(
+                        text, context={"source": "llm_output", "session_id": self._session_id}
                     )
                     self._maybe_raise(decision, "LLM output")
         except SecurityError:
@@ -198,34 +202,6 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
         except Exception:
             logger.exception("[ZugaShield] on_llm_end error — fail-open")
 
-    # ------------------------------------------------------------------
-    # Pass-through stubs (keep LangChain's callback protocol satisfied)
-    # ------------------------------------------------------------------
 
-    async def on_tool_end(self, output: str, **kwargs: Any) -> None:
-        pass
-
-    async def on_chain_start(
-        self, serialized: Dict[str, Any], inputs: Dict[str, Any], **kwargs: Any
-    ) -> None:
-        pass
-
-    async def on_chain_end(
-        self, outputs: Dict[str, Any], **kwargs: Any
-    ) -> None:
-        pass
-
-    async def on_llm_error(
-        self, error: Union[Exception, KeyboardInterrupt], **kwargs: Any
-    ) -> None:
-        pass
-
-    async def on_tool_error(
-        self, error: Union[Exception, KeyboardInterrupt], **kwargs: Any
-    ) -> None:
-        pass
-
-    async def on_chain_error(
-        self, error: Union[Exception, KeyboardInterrupt], **kwargs: Any
-    ) -> None:
-        pass
+def _model_name(serialized: Optional[Dict[str, Any]]) -> str:
+    return str(((serialized or {}).get("id") or ["unknown"])[-1])

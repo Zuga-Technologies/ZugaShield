@@ -27,6 +27,7 @@ from zugashield.types import (
     ShieldDecision,
     ShieldVerdict,
     allow_decision,
+    strongest_verdict,
 )
 
 if TYPE_CHECKING:
@@ -132,7 +133,12 @@ class PerimeterLayer:
             ].index(t.level),
         )
 
-        verdict = ShieldVerdict.BLOCK if max_threat.level >= ThreatLevel.HIGH else ShieldVerdict.CHALLENGE
+        # Never weaker than what a threat itself asks for: an oversized request and
+        # a broken rate limit are only MEDIUM, but nobody can answer a challenge
+        # inside a web middleware, so they block.
+        block_from = ThreatLevel.MEDIUM if self._config.strict_mode else ThreatLevel.HIGH
+        by_level = ShieldVerdict.BLOCK if max_threat.level >= block_from else ShieldVerdict.CHALLENGE
+        verdict = strongest_verdict([by_level, *(t.verdict for t in threats)])
         if verdict == ShieldVerdict.BLOCK:
             self._stats["blocked"] += 1
 
@@ -176,7 +182,7 @@ class PerimeterLayer:
             return ThreatDetection(
                 category=ThreatCategory.BEHAVIORAL_ANOMALY,
                 level=ThreatLevel.MEDIUM,
-                verdict=ShieldVerdict.CHALLENGE,
+                verdict=ShieldVerdict.BLOCK,
                 description=f"Rate limit: {path} at {recent}/{limit} per minute",
                 evidence=f"{recent} requests in 60s from {client_ip}",
                 layer=self.LAYER_NAME,
@@ -198,7 +204,7 @@ class PerimeterLayer:
             return ThreatDetection(
                 category=ThreatCategory.BEHAVIORAL_ANOMALY,
                 level=ThreatLevel.MEDIUM,
-                verdict=ShieldVerdict.CHALLENGE,
+                verdict=ShieldVerdict.BLOCK,
                 description=f"Global rate limit: {path} at {global_recent}/{global_limit} per minute (IP+UA)",
                 evidence=f"{global_recent} requests in 60s from IP+UA hash {ua_hash}",
                 layer=self.LAYER_NAME,

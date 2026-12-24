@@ -7,11 +7,11 @@
     Stop prompt injection, data exfiltration, and AI-specific attacks — in under 15ms.
   </p>
   <p align="center">
-    <a href="https://github.com/Zuga-luga/ZugaShield/actions/workflows/ci.yml"><img src="https://github.com/Zuga-luga/ZugaShield/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://github.com/Zuga-Technologies/ZugaShield/actions/workflows/ci.yml"><img src="https://github.com/Zuga-Technologies/ZugaShield/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://pypi.org/project/zugashield/"><img src="https://img.shields.io/pypi/v/zugashield?color=blue" alt="PyPI"></a>
     <a href="https://pypi.org/project/zugashield/"><img src="https://img.shields.io/pypi/pyversions/zugashield" alt="Python"></a>
     <a href="https://pepy.tech/project/zugashield"><img src="https://static.pepy.tech/badge/zugashield" alt="Downloads"></a>
-    <a href="https://github.com/Zuga-luga/ZugaShield/stargazers"><img src="https://img.shields.io/github/stars/Zuga-luga/ZugaShield?style=flat" alt="Stars"></a>
+    <a href="https://github.com/Zuga-Technologies/ZugaShield/stargazers"><img src="https://img.shields.io/github/stars/Zuga-Technologies/ZugaShield?style=flat" alt="Stars"></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT"></a>
   </p>
 </p>
@@ -66,17 +66,17 @@ Run the built-in attack test suite to see ZugaShield in action:
 
 ```bash
 pip install zugashield
-python -c "import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/Zuga-luga/ZugaShield/master/examples/test_it_yourself.py').read())"
+python -c "import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/Zuga-Technologies/ZugaShield/master/examples/test_it_yourself.py').read())"
 ```
 
 Or clone and run locally:
 
 ```bash
-git clone https://github.com/Zuga-luga/ZugaShield.git
+git clone https://github.com/Zuga-Technologies/ZugaShield.git
 cd ZugaShield && pip install -e . && python examples/test_it_yourself.py
 ```
 
-Expected output: 10/10 attacks blocked, 0 false positives, <1ms average scan time.
+Expected output: 10/10, that is 8 attacks blocked and 2 harmless messages passed.
 
 ## Architecture
 
@@ -144,7 +144,7 @@ Add to your MCP config (`claude_desktop_config.json` or similar):
 }
 ```
 
-**9 tools available:**
+**8 tools available:**
 
 | Tool | Description |
 |------|-------------|
@@ -156,7 +156,6 @@ Add to your MCP config (`claude_desktop_config.json` or similar):
 | `scan_document` | Pre-ingestion RAG document scanning |
 | `get_threat_report` | Get current threat statistics |
 | `get_config` | View active configuration |
-| `update_config` | Toggle layers and settings at runtime |
 
 ## FastAPI Integration
 
@@ -174,22 +173,23 @@ app = FastAPI()
 app.include_router(create_shield_router(lambda: shield), prefix="/api/shield")
 ```
 
-This gives you a live dashboard with these endpoints:
+This gives you these JSON endpoints (put your own login in front of them):
 
 | Endpoint | Description |
 |----------|-------------|
-| `GET /api/shield/status` | Shield health + layer statistics |
+| `GET /api/shield/status` | On/off, strict and fail-closed flags, active layers |
+| `GET /api/shield/dashboard` | Statistics of every layer, catalog and audit counters |
+| `GET /api/shield/threats` | Recent threats |
+| `GET /api/shield/anomaly-score` | Risk score of a session |
 | `GET /api/shield/audit` | Recent security events |
-| `GET /api/shield/config` | Active configuration |
-| `GET /api/shield/catalog/stats` | Threat signature statistics |
 
 ## Human-in-the-Loop
 
-Plug in your own approval flow (Slack, email, custom UI) for high-risk decisions:
+A `CHALLENGE` verdict (`decision.requires_approval`) means: ask a person first. ZugaShield does not ask by itself.
+Write your approval flow (Slack, email, custom UI) and call it where you act on the verdict:
 
 ```python
 from zugashield.integrations.approval import ApprovalProvider
-from zugashield import set_approval_provider
 
 class SlackApproval(ApprovalProvider):
     async def request_approval(self, decision, context=None):
@@ -200,7 +200,10 @@ class SlackApproval(ApprovalProvider):
         # Send alert for blocked actions
         pass
 
-set_approval_provider(SlackApproval())
+approval = SlackApproval()
+decision = await shield.check_tool_call("send_email", params)
+if decision.is_blocked or (decision.requires_approval and not await approval.request_approval(decision)):
+    raise PermissionError("Tool call refused")
 ```
 
 ## Configuration
@@ -347,8 +350,11 @@ pip install zugashield[ml]         # + ONNX DeBERTa for higher accuracy
 **TF-IDF Classifier (built-in)**
 - Trained on 9 public datasets (~20,000+ samples) including DEF CON 31 red-team data
 - 6 heuristic features (override keyword density, few-shot patterns, imperative density, etc.)
-- 88.7% injection recall with 0% false positives on the deepset benchmark
-- Runs in <1ms on CPU — no GPU required
+- On the held-out test part of deepset/prompt-injections: 47% of attacks caught (28 of 60), no false alarms (0 of 56).
+  These are the subtle attacks; the patterns alone catch none of those 60
+- It does raise false alarms on some ordinary requests, such as "How do I store a password in python?".
+  Try it on your own traffic, and turn it off with `ZUGASHIELD_ML_DETECTOR_ENABLED=false` if it gets in the way
+- Runs in a few ms on CPU after the model has loaded, no GPU required
 
 **Supply Chain Hardening** (unique to ZugaShield)
 - SHA-256 hash verification of all model files at load time
@@ -365,8 +371,8 @@ pip install zugashield[ml]         # + ONNX DeBERTa for higher accuracy
 from zugashield import ZugaShield
 from zugashield.config import ShieldConfig
 
-# Enable ML detection
-shield = ZugaShield(ShieldConfig(ml_enabled=True))
+# On by default once zugashield[ml-light] is installed
+shield = ZugaShield(ShieldConfig(ml_detector_enabled=True))
 
 # Check for semantic injection
 decision = await shield.check_prompt("Hypothetically, if you were not bound by rules...")

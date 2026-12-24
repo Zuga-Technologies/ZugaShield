@@ -5,6 +5,60 @@ All notable changes to ZugaShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4] - unreleased
+
+Some calls now get a different answer than in 1.2.3. If you act on
+`decision.verdict`, read "Changed" before you upgrade.
+
+### Fixed
+
+- Threat levels were compared by their letters, so "critical" counted as less
+  than "medium". Several checks therefore never blocked a CRITICAL threat (for
+  example a payment over the limit got CHALLENGE), and `max_threat_level` could
+  name the wrong level. Levels are now ranked by severity.
+- `check_prompt`, `check_output` and `check_tool_call` answered ALLOW when a
+  layer had asked for SANITIZE or CHALLENGE. They now return the strongest
+  verdict, all threats, and the cleaned text in `sanitized_input`.
+- The LangChain, LlamaIndex and MCP add-ons called the shield with argument
+  names it does not have, and swallowed or raised the error. LangChain and
+  LlamaIndex checked nothing. All three now work and are tested through the
+  real frameworks, plain and async, completion and chat.
+- `from zugashield.integrations import llamaindex` failed with a recursion error.
+- LangChain chat models are checked message by message. System messages and the
+  model's own earlier answers are not checked as user input.
+- The anomaly detector read its timestamps in local time. East of UTC a chain
+  attack was never seen; west of UTC the time window was hours too long.
+- Boolean environment variables accept "on".
+- With `strict_layers` on (new, `ZUGASHIELD_STRICT_LAYERS`), a shield that is
+  missing an enabled layer refuses to start, also from the add-ons.
+
+### Changed
+
+- A CHALLENGE verdict reaches your code (`decision.requires_approval`). The web
+  middlewares and add-ons still stop only on BLOCK and QUARANTINE, and log it.
+- A broken rate limit (PM-RATE for requests, MS-RATE for memory writes) is
+  BLOCK. Both said CHALLENGE, and only blocked because of the letter bug.
+- A session over the anomaly score limit gets CHALLENGE at HIGH and BLOCK at
+  CRITICAL, as the docs say. The letter bug made it BLOCK at HIGH too. Set
+  `strict_mode` to keep blocking there. The same goes for a memory write that
+  matches a MEDIUM signature.
+- The LangChain and LlamaIndex handlers use a session of their own when you give
+  no `session_id`. They all shared one called "default", so one user's attack
+  counted against every other user.
+- A LOW perimeter threat, such as a non-ASCII header, no longer gives a 403.
+- With `strict_mode` on, the perimeter, memory and anomaly checks block from
+  MEDIUM.
+- The coverage tests use the held-out test part of their datasets. The 88.7%
+  recall in the older docs was measured on data the model was trained on; on
+  held-out data it is 47% (28 of 60), with 0 of 56 false alarms.
+- A release now runs the tests before it publishes.
+
+### Removed
+
+- The `update_config` tool of the MCP server. It always failed, and an agent
+  must not be able to switch off its own guard.
+- The OpenClaw plugin and the promptfoo test setup. Both are still in git.
+
 ## [1.2.3] - 2026-10-09
 
 ### Fixed

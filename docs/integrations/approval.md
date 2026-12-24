@@ -40,32 +40,24 @@ class ApprovalProvider(ABC):
         pass
 ```
 
-## Register a Provider
+## Create a Provider
+
+Make one instance and keep it where your application can reach it:
 
 ```python
-from zugashield import ZugaShield, set_approval_provider
-
-shield = ZugaShield()
-set_approval_provider(MyApprovalProvider())
+approval = MyApprovalProvider()
 ```
 
-Retrieve the current provider:
-
-```python
-from zugashield import get_approval_provider
-
-provider = get_approval_provider()
-```
+`zugashield.set_approval_provider()` exists, but nothing in ZugaShield reads what it stores. Setting it alone does not make anything ask for approval.
 
 ## NoOpApprovalProvider
 
-The built-in default. Auto-denies all `request_approval` calls. Used when no provider is registered.
+Denies every `request_approval` call. Handy as a safe stand-in until you have a real one.
 
 ```python
 from zugashield.integrations.approval import NoOpApprovalProvider
 
-# Equivalent to: no provider registered
-set_approval_provider(NoOpApprovalProvider())
+approval = NoOpApprovalProvider()
 ```
 
 ## Slack Example
@@ -123,16 +115,13 @@ class SlackApproval(ApprovalProvider):
         ...
 ```
 
-Register it:
+Create it:
 
 ```python
-from zugashield import ZugaShield, set_approval_provider
-
-shield = ZugaShield()
-set_approval_provider(SlackApproval(
+approval = SlackApproval(
     webhook_url="https://hooks.slack.com/services/...",
     approval_endpoint="https://yourapp.com/approvals",
-))
+)
 ```
 
 ## When Is Approval Requested?
@@ -143,12 +132,11 @@ set_approval_provider(SlackApproval(
 decision = await shield.check_tool_call("send_email", params)
 
 if decision.requires_approval:
-    provider = get_approval_provider()
-    approved = await provider.request_approval(decision, context={"tool": "send_email"})
+    approved = await approval.request_approval(decision, context={"tool": "send_email"})
     if not approved:
         raise PermissionError("Tool call denied by human reviewer")
 elif decision.is_blocked:
-    raise SecurityError(f"Blocked: {decision.verdict}")
+    raise PermissionError(f"Blocked: {decision.verdict}")
 ```
 
 Last Updated: 2026-02-17

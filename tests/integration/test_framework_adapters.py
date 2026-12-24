@@ -154,8 +154,10 @@ def test_flask_extension_init():
 
 def test_langchain_callback_handler():
     """
-    ZugaShieldCallbackHandler can be instantiated without langchain installed
-    and exposes the required callback protocol methods.
+    ZugaShieldCallbackHandler can be instantiated without langchain installed.
+    Its hooks must be plain functions: LangChain runs async hooks of a sync
+    call in a way that swallows their exceptions, so a block would not stop
+    anything. test_addons_real.py runs them through LangChain itself.
     """
     from zugashield.integrations.langchain import ZugaShieldCallbackHandler
 
@@ -167,14 +169,9 @@ def test_langchain_callback_handler():
     # Required LangChain callback protocol methods
     required_methods = [
         "on_llm_start",
+        "on_chat_model_start",
         "on_tool_start",
         "on_llm_end",
-        "on_tool_end",
-        "on_chain_start",
-        "on_chain_end",
-        "on_llm_error",
-        "on_tool_error",
-        "on_chain_error",
     ]
     for method_name in required_methods:
         assert hasattr(handler, method_name), (
@@ -182,9 +179,8 @@ def test_langchain_callback_handler():
         )
         method = getattr(handler, method_name)
         assert callable(method), f"{method_name} is not callable"
-        assert asyncio.iscoroutinefunction(method), (
-            f"{method_name} must be an async (coroutine) function"
-        )
+        assert not asyncio.iscoroutinefunction(method), f"{method_name} must not be async"
+    assert handler.raise_error is True, "without raise_error LangChain swallows the block"
 
 
 # =============================================================================

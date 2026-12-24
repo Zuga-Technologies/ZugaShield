@@ -8,14 +8,16 @@ Implement this to connect ZugaShield to your approval system
 
 Usage:
     from zugashield.integrations.approval import ApprovalProvider
-    from zugashield import set_approval_provider
 
     class MyApprovalProvider(ApprovalProvider):
         async def request_approval(self, decision, context):
             # Show to user, wait for response
             return True  # or False
 
-    set_approval_provider(MyApprovalProvider())
+    # ZugaShield never calls this by itself. Where you act on a verdict:
+    approval = MyApprovalProvider()
+    if decision.requires_approval and not await approval.request_approval(decision):
+        ...  # refuse
 """
 
 from __future__ import annotations

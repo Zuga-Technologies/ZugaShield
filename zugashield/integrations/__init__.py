@@ -88,8 +88,10 @@ def __getattr__(name: str) -> Any:
 
     # LlamaIndex (return the module itself to avoid collision with LangChain's handler)
     if name == "llamaindex":
-        from zugashield.integrations import llamaindex as _llamaindex
-        return _llamaindex
+        # Not "from zugashield.integrations import llamaindex": that asks this function again, forever.
+        from importlib import import_module
+
+        return import_module("zugashield.integrations.llamaindex")
 
     # CrewAI
     if name == "shield_wrap_tool":

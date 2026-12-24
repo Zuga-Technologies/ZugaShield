@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Share your ideas for new detection strategies, integrations, or improvements.
-        For specific bug reports, please use [Issues](https://github.com/Zuga-luga/ZugaShield/issues) instead.
+        For specific bug reports, please use [Issues](https://github.com/Zuga-Technologies/ZugaShield/issues) instead.
 
   - type: textarea
     id: idea
