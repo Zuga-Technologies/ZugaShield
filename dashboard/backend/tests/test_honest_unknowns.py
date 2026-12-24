@@ -62,7 +62,7 @@ def test_rail_that_cannot_be_reached_shows_down(fresh_db, monkeypatch):
     m = metrics.build()
     assert m["tiles"]["rail_status"]["value"] == "unknown"
     assert m["posture"]["level"] == "amber"
-    assert "could not be checked: rail_status" in m["posture"]["reason"]
+    assert "out of date or not checked: rail_status" in m["posture"]["reason"]
 
 
 def test_failed_pypi_check_is_unknown_not_agreement(fresh_db, monkeypatch):
@@ -83,7 +83,7 @@ def test_failed_pypi_check_is_unknown_not_agreement(fresh_db, monkeypatch):
     assert m["tiles"]["version"]["state"] == "unknown"
     assert m["tiles"]["version"]["value"] == "unknown"
     assert "All agree" not in m["tiles"]["version"]["detail"]
-    assert "could not be checked: version" in m["posture"]["reason"]
+    assert "out of date or not checked: version" in m["posture"]["reason"]
 
 
 def test_public_json_carries_counts_not_addresses_or_raw_errors(fresh_db, monkeypatch):
@@ -188,3 +188,44 @@ def test_damaged_ledger_is_reported_and_kept(fresh_db, monkeypatch, tmp_path):
     assert web.post("/api/pentagon/redteam-run",
                     json={"target": "x", "attempts": 1, "bypasses": 0}).status_code == 503
     assert json.loads(ledger.read_text(encoding="utf-8")) == {"not": "a list"}
+
+
+def test_missing_catalog_file_is_not_agreement(fresh_db, monkeypatch):
+    for name, value in (("_pkg_version", "1.2.3"), ("_catalog_version", None),
+                        ("_remote_latest_tag", "v1.2.3"), ("_latest_tag", "v1.2.3")):
+        monkeypatch.setattr(version, name, lambda value=value: value)
+
+    async def pypi():
+        return "1.2.3"
+    monkeypatch.setattr(version, "_pypi_version", pypi)
+    assert asyncio.run(version.collect()).payload["coherent"] is None
+
+
+def test_check_that_never_worked_is_unknown_not_green(fresh_db):
+    db.record_run("github_issues", ok=False, latency_ms=1, error="HTTP 403")
+    m = metrics.build()
+    assert m["tiles"]["open_vulns"]["state"] == "unknown"
+    assert m["posture"]["level"] == "amber"
+    assert "open_vulns" in m["posture"]["reason"]
+
+
+def test_old_reading_is_not_green(fresh_db):
+    db.store_snapshot("github_issues", {"open_total": 0, "by_severity": {}})
+    db.record_run("github_issues", ok=True, latency_ms=1, error=None)
+    walls = {w["name"]: w["score"] for w in metrics.build()["walls"]}
+    assert walls["Vuln Response"] == 100
+    assert metrics.build()["posture"]["level"] == "green"
+
+    conn = db.get_conn()
+    conn.execute("UPDATE collector_runs SET ran_at = '2026-01-01T00:00:00Z'")
+    conn.commit()
+    m = metrics.build()
+    assert m["posture"]["level"] == "amber"
+    assert "out of date or not checked: open_vulns" in m["posture"]["reason"]
+    assert {w["name"]: w["score"] for w in m["walls"]}["Vuln Response"] is None
+
+
+def test_rate_limited_sweep_is_not_a_clean_one():
+    probe = {"host": "h", "path": "/api/x", "status": 429, "sha": "", "type": "", "bytes": 0}
+    hosts = perimeter.summarize([probe], [])["hosts"]
+    assert hosts["h"]["unreachable"] == 1

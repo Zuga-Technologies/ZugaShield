@@ -298,6 +298,8 @@ def _classify(p: dict, canaries: list[dict], origin_down: bool) -> str:
         return "auth"
     if s in (404, 405, 410):
         return "absent"
+    if s in (408, 429):
+        return "unreachable"  # told to come back later: nothing was learned about the route
     if 300 <= s < 400:
         return "redirect"
     if s >= 500:

@@ -184,6 +184,7 @@ async def collect() -> CollectResult:
     # A check that did not happen is never agreement: coherent is then None.
     unchecked = [name for name, missed in (
         ("the package version", pkg is None),
+        ("the signature catalog", catalog is None),
         ("PyPI", not pypi_checked),
         ("GitHub tags", remote_tag is None),
     ) if missed]

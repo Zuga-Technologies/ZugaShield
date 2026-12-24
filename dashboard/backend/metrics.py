@@ -64,6 +64,11 @@ def _failed_run(cid: str):
     return last if last is not None and not last["ok"] else None
 
 
+def _never(cid: str) -> str:
+    """State of a tile without a snapshot: nothing ran yet, or the newest try failed."""
+    return "unknown" if _failed_run(cid) else "no_data"
+
+
 def _tile(value, label, provenance, state, detail, alert=False, recording_since=None):
     t = {
         "value": value,
@@ -201,7 +206,7 @@ def build() -> dict:
             f"{sev.get('low',0)} low.",
         )
     else:
-        tiles["signatures"] = _tile("—", "signatures", "live", "no_data",
+        tiles["signatures"] = _tile("—", "signatures", "live", _never("catalog"),
                                     "Signature catalog not read yet.",
                                     recording_since=csince)
 
@@ -234,7 +239,7 @@ def build() -> dict:
             alert=vsnap.get("coherent") is False,
         )
     else:
-        tiles["version"] = _tile("—", "version coherence", "live", "no_data",
+        tiles["version"] = _tile("—", "version coherence", "live", _never("version"),
                                  "Version files not read yet.",
                                  recording_since=vsince)
 
@@ -287,7 +292,7 @@ def build() -> dict:
             alert=bool(age and age > 30),
         )
     else:
-        tiles["open_vulns"] = _tile("—", "open issues", "computed", "no_data",
+        tiles["open_vulns"] = _tile("—", "open issues", "computed", _never("github_issues"),
                                     "GitHub issues not fetched yet.",
                                     recording_since=isince)
 
@@ -338,7 +343,7 @@ def build() -> dict:
                                    recording_since=psince)
 
     # --- five walls (0-100; None = not scored yet, rendered grey not zero) ---
-    walls = _build_walls(rsnap, csnap, bsnap, isnap, tsnap)
+    walls = _build_walls(rsnap, csnap, bsnap, isnap if istate == "ok" else None, tsnap)
 
     # --- posture verdict (only from tiles that have data) ---
     # A fresh rail-DOWN or any open CRITICAL issue is hard-red; other alerts amber.
@@ -394,7 +399,7 @@ def _build_walls(rsnap, csnap, bsnap, isnap, tsnap) -> list[dict]:
         walls.append(_wall("Vuln Response", max(0, 100 - ch * 20),
                            f"{ch} open critical/high issues"))
     else:
-        walls.append(_wall("Vuln Response", None, "issues not fetched"))
+        walls.append(_wall("Vuln Response", None, "no recent issue count"))
     # Red-Team Coverage — fraction of expected targets with any run.
     if tsnap and tsnap.get("runs", 0) > 0:
         walls.append(_wall("Red-Team Coverage", tsnap.get("coverage_pct", 0),
@@ -443,12 +448,12 @@ def _posture(tiles: dict, red_reasons: list[str]) -> dict:
     alerts = [k for k, t in tiles.items()
               if t.get("alert") and t.get("state") != "no_data"]
     unsure = [k for k, t in tiles.items()
-              if t.get("state") == "unknown" and k not in alerts]
+              if t.get("state") in ("unknown", "stale") and k not in alerts]
     reasons = []
     if alerts:
         reasons.append(f"{len(alerts)} tile(s) need attention: {', '.join(alerts)}")
     if unsure:
-        reasons.append(f"{len(unsure)} tile(s) could not be checked: {', '.join(unsure)}")
+        reasons.append(f"{len(unsure)} tile(s) out of date or not checked: {', '.join(unsure)}")
     if reasons:
         return {"level": "amber", "reason": "; ".join(reasons)}
     # No alerts, but is anything actually reporting? If everything is no_data, say so.
