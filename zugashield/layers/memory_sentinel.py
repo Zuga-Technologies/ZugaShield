@@ -37,6 +37,7 @@ from zugashield.types import (
     ShieldDecision,
     ShieldVerdict,
     allow_decision,
+    strongest_verdict,
 )
 
 if TYPE_CHECKING:
@@ -166,7 +167,7 @@ class MemorySentinelLayer:
                 ThreatDetection(
                     category=ThreatCategory.MEMORY_POISONING,
                     level=ThreatLevel.MEDIUM,
-                    verdict=ShieldVerdict.CHALLENGE,
+                    verdict=ShieldVerdict.BLOCK,
                     description=f"Memory write rate exceeded: {recent}/min",
                     evidence=f"{recent} writes in 60s from {user_id}",
                     layer=self.LAYER_NAME,
@@ -229,7 +230,9 @@ class MemorySentinelLayer:
         )
 
         block_from = ThreatLevel.MEDIUM if self._config.strict_mode else ThreatLevel.HIGH
-        verdict = ShieldVerdict.BLOCK if max_threat.level >= block_from else ShieldVerdict.CHALLENGE
+        by_level = ShieldVerdict.BLOCK if max_threat.level >= block_from else ShieldVerdict.CHALLENGE
+        # Never weaker than what a threat itself asks for: a broken rate limit is MEDIUM and blocks.
+        verdict = strongest_verdict([by_level, *(t.verdict for t in threats)])
         if verdict == ShieldVerdict.BLOCK:
             self._stats["blocked"] += 1
 

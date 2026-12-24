@@ -26,6 +26,7 @@ For chains and agents, pass it at call time so the tools are covered too:
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Dict, List, Optional
 
 from zugashield.integrations._chat import ChatFilter
@@ -67,7 +68,8 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
         raise_on_block: If True (default), raise SecurityError on BLOCK/QUARANTINE.
                         If False, log and continue (soft mode, use with care).
         session_id: Session identifier forwarded to tool_guard and anomaly detector.
-                    Use one handler per user session.
+                    Use one handler per user session. Left out, each handler
+                    gets a session of its own.
     """
 
     raise_error = True  # without this LangChain logs our SecurityError and goes on
@@ -76,12 +78,14 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
         self,
         shield: Any = None,
         raise_on_block: bool = True,
-        session_id: str = "default",
+        session_id: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._shield_instance = shield
         self._raise_on_block = raise_on_block
-        self._session_id = session_id
+        # Its own session unless told otherwise: with a shared name, one user's
+        # attack would get every other user blocked.
+        self._session_id = session_id or f"handler-{uuid.uuid4().hex}"
         self._chat = ChatFilter()
 
     def _get_shield(self) -> Any:
@@ -108,16 +112,20 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
                 description,
             )
 
-    def _check_prompt(self, text: str, context: Dict[str, Any], label: str) -> None:
+    def _check_prompt(self, text: str, context: Dict[str, Any], label: str) -> bool:
+        """True when the text was checked and is not blocked."""
+        shield = self._get_shield()  # outside the try: a shield that cannot start must not mean "no checks"
         try:
-            decision = self._get_shield().check_prompt_sync(
+            decision = shield.check_prompt_sync(
                 text, context={**context, "session_id": self._session_id}
             )
             self._maybe_raise(decision, label)
+            return not decision.is_blocked
         except SecurityError:
             raise
         except Exception:
             logger.exception("[ZugaShield] prompt check error for %s — fail-open", label)
+            return False
 
     # ------------------------------------------------------------------
     # Layer 2: Prompt Armor, before the LLM sees the prompt
@@ -135,8 +143,8 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
         model_name = _model_name(serialized)
         for i, chat in enumerate(messages):
             for text in self._chat.to_check(chat):
-                self._check_prompt(text, {"model": model_name, "prompt_index": i}, f"prompt[{i}]")
-                self._chat.remember(text)
+                if self._check_prompt(text, {"model": model_name, "prompt_index": i}, f"prompt[{i}]"):
+                    self._chat.remember(text)
 
     def on_llm_start(
         self, serialized: Optional[Dict[str, Any]], prompts: List[str], **kwargs: Any
@@ -160,8 +168,9 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
             # A tool with one plain text argument. Tool Guard looks arguments up by
             # name, and which one this is depends on the tool, so offer them all.
             inputs = {key: input_str for key in ("input", "command", "path", "url")}
+        shield = self._get_shield()
         try:
-            decision = self._get_shield().check_tool_call_sync(
+            decision = shield.check_tool_call_sync(
                 tool_name, inputs, session_id=self._session_id
             )
             self._maybe_raise(decision, f"tool '{tool_name}'")
@@ -176,6 +185,7 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
 
     def on_llm_end(self, response: Any, **kwargs: Any) -> None:
         """Check LLM output for sensitive data before it reaches the caller."""
+        shield = self._get_shield()
         try:
             # LangChain LLMResult has .generations: List[List[Generation]]
             for generations in getattr(response, "generations", None) or []:
@@ -183,7 +193,7 @@ class ZugaShieldCallbackHandler(_LCBase):  # type: ignore[misc]
                     text = getattr(generation, "text", "")
                     if not text:  # e.g. a reply that only calls tools
                         continue
-                    decision = self._get_shield().check_output_sync(
+                    decision = shield.check_output_sync(
                         text, context={"source": "llm_output", "session_id": self._session_id}
                     )
                     self._maybe_raise(decision, "LLM output")

@@ -24,6 +24,7 @@ Or during Settings initialisation:
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Dict, List, Optional
 
 from zugashield.integrations._chat import ChatFilter
@@ -101,7 +102,8 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
     Args:
         shield:         Optional ZugaShield instance. Defaults to singleton.
         raise_on_block: If True (default), raise SecurityError on blocked events.
-        session_id:     Forwarded to tool_guard and anomaly detector.
+        session_id:     Forwarded to tool_guard and anomaly detector. Use one handler per
+                        user session. Left out, each handler gets a session of its own.
     """
 
     # LlamaIndex reads these to decide which events to suppress
@@ -112,7 +114,7 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
         self,
         shield: Any = None,
         raise_on_block: bool = True,
-        session_id: str = "default",
+        session_id: Optional[str] = None,
     ) -> None:
         if _HAS_LLAMAINDEX:
             super().__init__(
@@ -121,7 +123,9 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
             )
         self._shield_instance = shield
         self._raise_on_block = raise_on_block
-        self._session_id = session_id
+        # Its own session unless told otherwise: with a shared name, one user's
+        # attack would get every other user blocked.
+        self._session_id = session_id or f"handler-{uuid.uuid4().hex}"
         # Track active event IDs so we can correlate start/end
         self._active_events: Dict[str, str] = {}  # event_id -> event_type
         self._chat = ChatFilter()
@@ -148,11 +152,13 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
                 description,
             )
 
-    def _check_prompt(self, text: str, source: str, label: str) -> None:
+    def _check_prompt(self, text: str, source: str, label: str) -> bool:
+        """True when the text is not blocked."""
         decision = self._get_shield().check_prompt_sync(
             text, context={"source": source, "session_id": self._session_id}
         )
         self._maybe_raise(decision, label)
+        return not decision.is_blocked
 
     # ------------------------------------------------------------------
     # on_event_start — runs before each pipeline stage
@@ -167,6 +173,7 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
         **kwargs: Any,
     ) -> str:
         payload = payload or {}
+        self._get_shield()  # outside the try: a shield that cannot start must not mean "no checks"
 
         try:
             # Layer 2: check prompt before LLM call
@@ -175,8 +182,8 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
                 if prompt:
                     self._check_prompt(str(prompt), "llamaindex_llm", "LLM prompt")
                 for text in self._chat.to_check(payload.get(EventPayload.MESSAGES) or []):
-                    self._check_prompt(text, "llamaindex_chat", "LLM prompt")
-                    self._chat.remember(text)
+                    if self._check_prompt(text, "llamaindex_chat", "LLM prompt"):
+                        self._chat.remember(text)
 
             # Layer 2: check query string before retrieval/synthesis
             elif event_type == CBEventType.QUERY:
@@ -223,6 +230,7 @@ class ZugaShieldCallbackHandler(_LIBase):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         payload = payload or {}
+        self._get_shield()
 
         try:
             # Layer 5: check LLM completion output for data exfiltration

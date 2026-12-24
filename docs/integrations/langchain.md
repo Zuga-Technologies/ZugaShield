@@ -49,7 +49,7 @@ result = agent_executor.invoke({"input": "user message"}, config={"callbacks": [
 |-----------|------|---------|-------------|
 | `shield` | ZugaShield | None | Shield instance. Defaults to singleton |
 | `raise_on_block` | bool | `True` | Raise `SecurityError` on BLOCK/QUARANTINE verdicts |
-| `session_id` | str | `"default"` | Session identifier for multi-turn anomaly tracking. Use one handler per user session |
+| `session_id` | str | a new one per handler | Session identifier for multi-turn anomaly tracking. Use one handler per user session |
 
 ## Callback Methods
 

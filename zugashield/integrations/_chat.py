@@ -22,12 +22,20 @@ def _role(message: Any) -> str:
 
 def _text(message: Any) -> str:
     content = getattr(message, "content", message)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, (list, tuple)):  # content blocks: text, images, ...
-        parts = [b if isinstance(b, str) else b.get("text") for b in content if isinstance(b, (str, dict))]
-        return "\n".join(p for p in parts if isinstance(p, str))
+    if isinstance(content, (str, list, tuple)):
+        return "\n".join(_strings(content))
     return "" if content is None else str(content)
+
+
+def _strings(content: Any) -> List[str]:
+    """The text in content blocks, also inside a tool_result block. Images are skipped."""
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, dict):
+        return _strings(content.get("text")) + _strings(content.get("content"))
+    if isinstance(content, (list, tuple)):
+        return [s for block in content for s in _strings(block)]
+    return []
 
 
 class ChatFilter:

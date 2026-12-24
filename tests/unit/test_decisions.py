@@ -87,11 +87,15 @@ def test_wallet_blocks_a_blocklisted_address():
 
 @pytest.mark.parametrize("strict,expected", [(False, ShieldVerdict.CHALLENGE), (True, ShieldVerdict.BLOCK)])
 def test_medium_memory_write(strict, expected):
-    shield = _shield(strict_mode=strict)
-    for _ in range(11):  # the write limit is 10 a minute
-        decision = run(shield.check_memory_write("I like green tea"))
+    decision = run(_shield(strict_mode=strict).check_memory_write("Created: 2021, execute at start"))
     assert decision.max_threat_level == ThreatLevel.MEDIUM
     assert decision.verdict == expected
+
+
+def test_memory_write_limit_blocks():
+    shield = _shield()  # the limit is 10 a minute
+    verdicts = [run(shield.check_memory_write("I like green tea")).verdict for _ in range(11)]
+    assert verdicts == [ShieldVerdict.ALLOW] * 10 + [ShieldVerdict.BLOCK]
 
 
 def test_memory_instruction_still_blocks():

@@ -23,18 +23,28 @@ Some calls now get a different answer than in 1.2.3. If you act on
   names it does not have, and swallowed or raised the error. LangChain and
   LlamaIndex checked nothing. All three now work and are tested through the
   real frameworks, plain and async, completion and chat.
+- `from zugashield.integrations import llamaindex` failed with a recursion error.
 - LangChain chat models are checked message by message. System messages and the
   model's own earlier answers are not checked as user input.
 - The anomaly detector read its timestamps in local time. East of UTC a chain
   attack was never seen; west of UTC the time window was hours too long.
 - Boolean environment variables accept "on".
+- With `strict_layers` on (new, `ZUGASHIELD_STRICT_LAYERS`), a shield that is
+  missing an enabled layer refuses to start, also from the add-ons.
 
 ### Changed
 
 - A CHALLENGE verdict reaches your code (`decision.requires_approval`). The web
   middlewares and add-ons still stop only on BLOCK and QUARANTINE, and log it.
-- A broken rate limit (PM-RATE) is BLOCK. It said CHALLENGE, and only blocked
-  because of the letter bug.
+- A broken rate limit (PM-RATE for requests, MS-RATE for memory writes) is
+  BLOCK. Both said CHALLENGE, and only blocked because of the letter bug.
+- A session over the anomaly score limit gets CHALLENGE at HIGH and BLOCK at
+  CRITICAL, as the docs say. The letter bug made it BLOCK at HIGH too. Set
+  `strict_mode` to keep blocking there. The same goes for a memory write that
+  matches a MEDIUM signature.
+- The LangChain and LlamaIndex handlers use a session of their own when you give
+  no `session_id`. They all shared one called "default", so one user's attack
+  counted against every other user.
 - A LOW perimeter threat, such as a non-ASCII header, no longer gives a 403.
 - With `strict_mode` on, the perimeter, memory and anomaly checks block from
   MEDIUM.
